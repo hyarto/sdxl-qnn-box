@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SDXL 24h Feed 生成工坊</title>
+<style>
+  :root {
+    --bg:#0b1120; --panel:#111827; --panel2:#162033; --border:#243249;
+    --text:#e5edf8; --muted:#8da0bd; --accent:#ff6fa5; --accent2:#8f7bff;
+    --blue:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --r:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);line-height:1.45}
+  header{position:sticky;top:0;z-index:20;background:rgba(11,17,32,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);padding:12px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+  .brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .brand h1{margin:0;font-size:17px;background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;color:transparent}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border);background:var(--panel2);color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+  .pill.ok{color:#86efac;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.12)} .pill.ok .dot{background:var(--ok)}
+  .pill.warn{color:#fcd34d;border-color:rgba(245,158,11,.35);background:rgba(245,158,11,.12)} .pill.warn .dot{background:var(--warn)}
+  .pill.err{color:#fca5a5;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.12)} .pill.err .dot{background:var(--err)}
+  a.btn,button{font:inherit;font-size:13px;font-weight:550;cursor:pointer;padding:7px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);text-decoration:none}
+  a.btn:hover,button:hover:not(:disabled){border-color:var(--blue);background:#1c2942}
+  button.primary{background:linear-gradient(90deg,#ec4899,#8b5cf6);border-color:transparent;color:#fff}
+  button.blue{background:#0284c7;border-color:#0ea5e9;color:#fff}
+  button.danger{background:rgba(239,68,68,.14);border-color:rgba(239,68,68,.4);color:#fca5a5}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  main{max-width:1400px;margin:0 auto;padding:18px 20px 40px;display:flex;flex-direction:column;gap:16px}
+  .stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+  @media(max-width:900px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  @media(max-width:980px){.grid-2{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:16px}
+  .card h2{margin:0 0 8px;font-size:14px;font-weight:650}
+  .sub{font-size:12px;color:var(--muted)}
+  .big{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:4px}
+  .bar{height:6px;border-radius:99px;background:#0d1526;overflow:hidden;border:1px solid var(--border);margin-top:8px}
+  .bar>div{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2))}
+  .field{margin-bottom:10px}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+  input[type=text],input[type=password],input[type=number],select,textarea{width:100%;background:#0d1526;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px}
+  textarea.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  .row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .ar-checks{display:flex;flex-wrap:wrap;gap:8px}
+  .ar-checks label{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:#0d1526;cursor:pointer}
+  .banner{display:none;padding:10px 14px;border-radius:8px;font-size:13px;border:1px solid rgba(56,189,248,.4);background:rgba(56,189,248,.12);color:#bae6fd}
+  .banner.show{display:block} .banner.err{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.12);color:#fecaca} .banner.ok{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.12);color:#bbf7d0}
+  .tabs{display:inline-flex;background:#0d1526;border:1px solid var(--border);border-radius:8px;padding:2px;margin-bottom:12px}
+  .tab{border:0;background:transparent;color:var(--muted);padding:5px 12px;border-radius:6px;font-size:12.5px}
+  .tab.active{background:var(--panel2);color:var(--text)}
+  .feed-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+  .tile{background:var(--panel2);border:1px solid var(--border);border-radius:10px;overflow:hidden;position:relative;display:flex;flex-direction:column}
+  .tile img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:#0d1526}
+  .tile .meta{padding:8px;font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+  .tile .prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text)}
+  .heart{position:absolute;top:8px;right:8px;border-radius:999px;padding:4px 9px;font-size:12px;background:rgba(11,17,32,.72);border:1px solid rgba(255,255,255,.15);color:#fff}
+  .heart.on{background:rgba(255,111,165,.9);border-color:#ff6fa5}
+  .task-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#0d1526;margin-bottom:8px}
+  .task-item.active{border-color:var(--accent)}
+  .chip{font-size:11px;padding:2px 7px;border-radius:6px;background:#0f172a;border:1px solid var(--border);color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>SDXL 24h Feed 生成工坊</h1>
+    <span id="runPill" class="pill"><span class="dot"></span>检测中…</span>
+    <span id="taskPill" class="pill">任务: -</span>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="primary" id="btnToggle" onclick="toggleWorker()">启动 24h 生成</button>
+    <a class="btn" href="/download/animit-remote.apk" download="animit-remote.apk">📱 下载 Android App</a>
+    <a class="btn" href="http://192.168.124.16:18080/" target="_blank">SDXL NPU 控制台</a>
+    <a class="btn" href="/api/marks/export.jsonl" target="_blank">导出 marks.jsonl</a>
+  </div>
+</header>
+
+<main>
+  <div id="banner" class="banner"></div>
+
+  <section class="stats-grid">
+    <div class="card">
+      <div class="sub">Product WebP 环形缓冲</div>
+      <div class="big" id="stProd">-</div>
+      <div class="bar"><div id="stProdBar" style="width:0%"></div></div>
+      <div class="sub" id="stProdSub" style="margin-top:4px">-</div>
+    </div>
+    <div class="card">
+      <div class="sub">PNG 暂存 / HF 归档</div>
+      <div class="big" id="stPng">-</div>
+      <div class="sub" id="stPngSub" style="margin-top:4px">-</div>
+    </div>
+    <div class="card">
+      <div class="sub">生成速率 (近 5 分钟)</div>
+      <div class="big" id="stRate">-</div>
+      <div class="sub" id="stRateSub" style="margin-top:4px">-</div>
+    </div>
+    <div class="card">
+      <div class="sub">Marked 精选 / /data 剩余</div>
+      <div class="big" id="stMark">-</div>
+      <div class="sub" id="stDisk" style="margin-top:4px">-</div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>任务与 Agent 一句话拆解工坊</h2>
+      <div id="taskList" style="margin-bottom:12px"></div>
+      <div style="background:linear-gradient(135deg,rgba(236,72,153,.10),rgba(139,92,246,.12));border:1px solid rgba(255,111,165,.30);border-radius:10px;padding:12px;margin-bottom:12px">
+        <div class="field" style="margin-bottom:8px">
+          <label style="color:#f9a8d4;font-weight:600">一句话告诉 Agent 你想看什么（自动设计正交维度 + 固定原生 768×1344 + 避免冲突组合）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="tTheme" type="text" style="flex:1;min-width:220px" placeholder="例如：我想看腿 / 雨夜赛博街头少女 / 复古胶片海边日落穿搭" />
+            <button class="primary" id="btnExpand" onclick="expandTask()">✨ Agent 自动拆解并生成词库</button>
+          </div>
+        </div>
+        <div id="tRationaleBox" class="sub" style="display:none;color:#dbeafe;background:rgba(15,23,42,.55);border:1px solid rgba(56,189,248,.25);border-radius:8px;padding:7px 10px"></div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>任务名</label><input id="tName" type="text" placeholder="Agent 自动生成，也可手动改" /></div>
+        <div class="field"><label>模型（Remote Feed 固定原生 768×1344）</label>
+          <select id="tModel">
+            <option value="dmd2_sdxl_4step_768x1344">DMD2 4-step 原生 9:16 (768×1344)</option>
+            <option value="intorealismUltra_v10_768x1344">IntoRealism v10 原生 9:16 (768×1344)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>目标维度数 / 每维条目（留空交给 Agent）</label>
+          <div class="row-2"><input id="eDims" type="number" value="" placeholder="自动(5-7)" min="4" max="10"/><input id="eVals" type="number" value="" placeholder="自动(10-14)" min="6" max="25"/></div>
+        </div>
+        <div class="field"><label>输出画幅</label>
+          <div style="display:flex;align-items:center;height:36px"><span class="pill ok"><span class="dot"></span>固定原生 9:16 (768×1344)，不再由模型自由选择比例</span></div>
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>Prompt 前缀</label><input id="tPrefix" type="text" /></div>
+        <div class="field"><label>Prompt 后缀</label><input id="tSuffix" type="text" /></div>
+      </div>
+      <div class="field"><label>属性维度（纯文本，<code>[维度名]</code> 分段，每行一条英文短语，零 JSON 负担）</label>
+        <textarea id="tDimsText" class="mono" rows="8" placeholder="[pose]&#10;walking mid-stride along crosswalk&#10;sitting casually on stone steps&#10;&#10;[legwear]&#10;bare legs with no socks&#10;sheer black knee-high socks"></textarea>
+      </div>
+      <div class="field" style="background:#0d1526;border:1px solid var(--border);border-radius:8px;padding:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px">
+          <span class="sub" style="color:#bae6fd;font-weight:600">随机组合 Prompt 预览（检查是否互斥/打架）</span>
+          <button type="button" style="padding:3px 9px;font-size:12px" onclick="previewPrompts()">🎲 换一批</button>
+        </div>
+        <div id="previewBox" class="sub" style="display:flex;flex-direction:column;gap:5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#cbd5e1">点击「换一批」或先让 Agent 拆解即可预览 5 条随机组合 Prompt</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primary" onclick="saveTask(true)">保存为新任务并激活</button>
+        <button onclick="saveTask(false)">更新当前选中任务</button>
+        <span class="sub" id="comboHint" style="align-self:center"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>外部 API 与 HuggingFace 归档设置</h2>
+      <div class="field"><label>OpenAI 兼容 Base URL（例如 https://api.openai.com/v1）</label><input id="oaUrl" type="text" /></div>
+      <div class="row-2">
+        <div class="field"><label>API Key（留空保持原值）</label><input id="oaKey" type="password" placeholder="sk-..." /></div>
+        <div class="field"><label>Model</label><input id="oaModel" type="text" placeholder="Qwen3.8-Flash-Next" />
+          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px">
+            <span class="chip" style="cursor:pointer" onclick="document.getElementById('oaModel').value='Qwen3.8-Flash-Next'">Qwen3.8-Flash-Next</span>
+            <span class="chip" style="cursor:pointer" onclick="document.getElementById('oaModel').value='Hy4-flash'">Hy4-flash</span>
+            <span class="chip" style="cursor:pointer" onclick="document.getElementById('oaModel').value='GLM-5.3-Flash'">GLM-5.3-Flash</span>
+            <span class="chip" style="cursor:pointer" onclick="document.getElementById('oaModel').value='DeepSeek-V4.1-Flash'">DeepSeek-V4.1-Flash</span>
+          </div>
+        </div>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:14px 0"/>
+      <div class="row-2">
+        <div class="field"><label>HF 公开数据集 Repo ID（如 user/my-sdxl-feed）</label><input id="hfRepo" type="text" /></div>
+        <div class="field"><label>HF Token（写权限，留空保持原值）</label><input id="hfTok" type="password" placeholder="hf_..." /></div>
+      </div>
+      <div class="row-3">
+        <div class="field"><label>分片最小张数</label><input id="hfMinImgs" type="number" value="100" /></div>
+        <div class="field"><label>分片上限 (MB)</label><input id="hfMaxMb" type="number" value="300" /></div>
+        <div class="field"><label>未配 HF 时 PNG 上限 (GB)</label><input id="hfPngGb" type="number" step="0.5" value="10" /></div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>Product WebP 缓冲上限 (GB)</label><input id="prMaxGb" type="number" step="0.5" value="2" /></div>
+        <div class="field"><label>WebP 质量 (20-98)</label><input id="prQ" type="number" min="20" max="98" value="82" /></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button class="blue" onclick="saveConfig()">保存配置</button>
+        <button onclick="testHF()">测试 HF 连通</button>
+        <button onclick="flushHF()">立即打包上传分片</button>
+      </div>
+      <div id="shardBox" style="margin-top:14px"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <div class="tabs">
+        <button class="tab active" id="tabLatest" onclick="switchTab('latest')">最新生成 (Product WebP)</button>
+        <button class="tab" id="tabMarked" onclick="switchTab('marked')">♥ Marked 精选（含 HF 分片坐标）</button>
+      </div>
+      <button onclick="loadGallery()">刷新图库</button>
+    </div>
+    <div id="gallery" class="feed-grid"></div>
+  </section>
+</main>
+
+<script>
+let tasks = [];
+let editingTaskId = null;
+let curTab = 'latest';
+let running = false;
+
+function banner(msg, kind='') {
+  const b = document.getElementById('banner');
+  b.textContent = msg; b.className = 'banner show' + (kind ? ' ' + kind : '');
+}
+function fmtBytes(b) {
+  if (b >= 1073741824) return (b/1073741824).toFixed(2) + ' GB';
+  if (b >= 1048576) return (b/1048576).toFixed(1) + ' MB';
+  return (b/1024).toFixed(0) + ' KB';
+}
+function parseLocalPlaintext(txt) {
+  let dims = [], cur = null;
+  for (const raw of (txt || '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('```')) continue;
+    const mh = line.match(/^\[([^\]]+)\]$/) || line.match(/^#{1,4}\s*(.+)$/);
+    if (mh) { cur = {label: mh[1].trim(), values: []}; dims.push(cur); continue; }
+    if (!cur) { cur = {label: 'Elements', values: []}; dims.push(cur); }
+    cur.values.push(line);
+  }
+  return dims.filter(d => d.values.length);
+}
+function updateCombos() {
+  const dims = parseLocalPlaintext(document.getElementById('tDimsText').value);
+  let c = dims.length ? 1 : 0, tot = 0;
+  for (const d of dims) { c *= d.values.length; tot += d.values.length; }
+  document.getElementById('comboHint').textContent = dims.length ? `${dims.length} 维度 · ${tot} 条词条 · 组合空间 ≈ ${c.toLocaleString()} 种` : '';
+}
+document.getElementById('tDimsText').addEventListener('input', updateCombos);
+
+async function fetchStatus() {
+  const d = await (await fetch('/api/status')).json();
+  running = d.running;
+  const rp = document.getElementById('runPill');
+  rp.className = 'pill ' + (d.running ? 'ok' : 'warn');
+  rp.innerHTML = '<span class="dot"></span>' + (d.running ? '24h 生成中' : '已暂停');
+  document.getElementById('btnToggle').textContent = d.running ? '暂停生成' : '启动 24h 生成';
+  document.getElementById('taskPill').textContent = '当前任务: ' + (d.active_task ? d.active_task.name : '无');
+
+  const pct = d.product_max_bytes ? Math.min(100, d.product_bytes / d.product_max_bytes * 100) : 0;
+  document.getElementById('stProd').textContent = `${fmtBytes(d.product_bytes)} / ${fmtBytes(d.product_max_bytes)}`;
+  document.getElementById('stProdBar').style.width = pct.toFixed(1) + '%';
+  document.getElementById('stProdSub').textContent = `在线 WebP ${d.product_count} 张 (seq ${d.min_seq}–${d.max_seq})`;
+
+  document.getElementById('stPng').textContent = `${d.png_pending_count} 张 (${fmtBytes(d.png_pending_bytes)})`;
+  document.getElementById('stPngSub').textContent = `已归档 HF: ${d.archived_count} · ${d.hf_configured ? 'HF 已配置' : 'HF 未配置（上限 ' + d.local_png_max_gb + 'GB）'}`;
+
+  document.getElementById('stRate').textContent = `${d.imgs_per_min} 张/分`;
+  document.getElementById('stRateSub').textContent = `本轮累计 ${d.session_generated} 张${d.last_error ? ' · 错误: ' + d.last_error.slice(0,40) : ''}`;
+
+  document.getElementById('stMark').textContent = `${d.marked_count} 张`;
+  document.getElementById('stDisk').textContent = `/data 剩余 ${d.disk_data.free_gb} GB / ${d.disk_data.total_gb} GB`;
+
+  const sb = document.getElementById('shardBox');
+  if (d.recent_shards && d.recent_shards.length) {
+    sb.innerHTML = '<div class="sub" style="margin-bottom:4px">最近归档分片</div>' + d.recent_shards.slice(0,5).map(s =>
+      `<div class="sub" style="padding:2px 0"><span class="chip">${s.status}</span> ${s.shard_name} (${s.item_count} imgs, ${fmtBytes(s.tar_bytes)}) ${s.error || ''}</div>`
+    ).join('');
+  } else { sb.innerHTML = ''; }
+}
+
+async function fetchConfig() {
+  const c = await (await fetch('/api/config')).json();
+  document.getElementById('oaUrl').value = c.openai.base_url || '';
+  document.getElementById('oaKey').value = c.openai.api_key || '';
+  document.getElementById('oaModel').value = c.openai.model || 'gpt-4o-mini';
+  document.getElementById('hfRepo').value = c.hf.repo_id || '';
+  document.getElementById('hfTok').value = c.hf.token || '';
+  document.getElementById('hfMinImgs').value = c.hf.shard_min_images || 100;
+  document.getElementById('hfMaxMb').value = c.hf.shard_max_mb || 300;
+  document.getElementById('hfPngGb').value = c.hf.local_png_max_gb || 10;
+  document.getElementById('prMaxGb').value = (c.product.max_bytes / 1073741824).toFixed(1);
+  document.getElementById('prQ').value = c.product.webp_quality || 82;
+}
+
+async function saveConfig() {
+  const body = {
+    openai: {
+      base_url: document.getElementById('oaUrl').value.trim(),
+      api_key: document.getElementById('oaKey').value.trim(),
+      model: document.getElementById('oaModel').value.trim(),
+    },
+    hf: {
+      repo_id: document.getElementById('hfRepo').value.trim(),
+      token: document.getElementById('hfTok').value.trim(),
+      shard_min_images: Number(document.getElementById('hfMinImgs').value),
+      shard_max_mb: Number(document.getElementById('hfMaxMb').value),
+      local_png_max_gb: Number(document.getElementById('hfPngGb').value),
+      enabled: true,
+    },
+    product: {
+      max_bytes: Math.round(Number(document.getElementById('prMaxGb').value) * 1073741824),
+      webp_quality: Number(document.getElementById('prQ').value),
+    }
+  };
+  const r = await fetch('/api/config', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  if (!r.ok) { banner('保存失败', 'err'); return; }
+  banner('配置已保存', 'ok');
+  fetchConfig(); fetchStatus();
+}
+
+async function testHF() {
+  const r = await (await fetch('/api/hf/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({repo_id:document.getElementById('hfRepo').value.trim(), token:document.getElementById('hfTok').value.trim()})})).json();
+  banner(r.ok ? `HF 连通成功：用户 ${r.user}，仓库存在=${r.repo_exists}` : `HF 测试失败：${r.error}`, r.ok ? 'ok' : 'err');
+}
+async function flushHF() {
+  banner('正在打包并上传分片到 HuggingFace…');
+  const r = await (await fetch('/api/hf/flush', {method:'POST'})).json();
+  banner(r.ok ? (r.skipped ? `跳过：${r.reason}` : `已上传分片 ${r.shard}（${r.count} 张）并释放本地 PNG`) : `上传失败：${r.error || r.reason}`, r.ok ? 'ok' : 'err');
+  fetchStatus();
+}
+
+async function fetchTasks() {
+  const d = await (await fetch('/api/tasks')).json();
+  tasks = d.tasks || [];
+  document.getElementById('taskList').innerHTML = tasks.map(t => {
+    const disDel = (tasks.length <= 1) || (t.active && running);
+    const delTitle = tasks.length <= 1 ? '至少保留一个任务' : (t.active && running ? '请先暂停或切换任务' : '删除此任务（不删已生成图片）');
+    const safeName = JSON.stringify(t.name || '');
+    return `
+    <div class="task-item ${t.active ? 'active' : ''}">
+      <div>
+        <strong>${t.name}</strong> ${t.active ? '<span class="chip" style="color:#86efac">运行目标</span>' : ''}
+        <div class="sub">${t.model} · ${(t.aspect_ratios||[]).join('/')} · ${t.total_combinations.toLocaleString()} 种组合</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button onclick="loadTaskForm(${t.id})">编辑</button>
+        ${t.active ? '' : `<button class="blue" onclick="activateTask(${t.id})">设为当前</button>`}
+        <button class="danger" ${disDel ? 'disabled' : ''} title="${delTitle}" onclick='deleteTask(${t.id}, ${safeName})'>删除</button>
+      </div>
+    </div>
+  `;
+  }).join('');
+  if (editingTaskId == null && tasks.length) loadTaskForm(tasks[0].id);
+}
+
+async function deleteTask(id, name) {
+  if (!confirm(`确定删除任务「${name}」吗？（不会删除已生成的图片）`)) return;
+  try {
+    const r = await fetch(`/api/tasks/${id}`, {method:'DELETE'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '删除失败');
+    if (editingTaskId === id) editingTaskId = null;
+    banner(`已删除任务「${name}」（已生成图片保留不受影响）`, 'ok');
+    await fetchTasks();
+    await fetchStatus();
+  } catch (e) {
+    banner('删除任务失败：' + e.message, 'err');
+  }
+}
+
+function setRationale(txt) {
+  const box = document.getElementById('tRationaleBox');
+  if (txt) {
+    box.style.display = 'block';
+    box.textContent = 'Agent 拆解说明：' + txt;
+  } else {
+    box.style.display = 'none';
+    box.textContent = '';
+  }
+}
+
+function renderPreviewPrompts(list) {
+  const box = document.getElementById('previewBox');
+  if (!list || !list.length) {
+    box.innerHTML = '<span>暂无可预览词条</span>';
+    return;
+  }
+  box.innerHTML = list.map((it, i) => {
+    const p = typeof it === 'string' ? it : (it.prompt || '');
+    const ar = (typeof it === 'object' && it.aspect_ratio) ? ` <span class="chip">${it.aspect_ratio}</span>` : '';
+    const esc = p.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return `<div style="padding:4px 6px;border-radius:6px;background:#111827;border:1px solid #1e293b">${i+1}.${ar} ${esc}</div>`;
+  }).join('');
+}
+
+async function previewPrompts() {
+  const dimsText = document.getElementById('tDimsText').value.trim();
+  if (!dimsText) { banner('请先生成或填写属性维度', 'err'); return; }
+  const r = await fetch('/api/tasks/preview_prompts', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      prompt_prefix: document.getElementById('tPrefix').value.trim(),
+      prompt_suffix: document.getElementById('tSuffix').value.trim(),
+      dimensions_text: dimsText,
+      aspect_ratios: ['9:16'],
+      count: 5,
+    })
+  });
+  const d = await r.json();
+  if (!r.ok) { banner('预览失败：' + (d.error || ''), 'err'); return; }
+  renderPreviewPrompts(d.prompts || []);
+}
+
+function normFeedModel(m) {
+  return String(m || '').toLowerCase().startsWith('intorealism')
+    ? 'intorealismUltra_v10_768x1344'
+    : 'dmd2_sdxl_4step_768x1344';
+}
+
+function loadTaskForm(id) {
+  const t = tasks.find(x => x.id === id); if (!t) return;
+  editingTaskId = t.id;
+  document.getElementById('tName').value = t.name;
+  document.getElementById('tTheme').value = t.seed_theme || '';
+  document.getElementById('tModel').value = normFeedModel(t.model);
+  document.getElementById('tPrefix').value = t.prompt_prefix || '';
+  document.getElementById('tSuffix').value = t.prompt_suffix || '';
+  document.getElementById('tDimsText').value = t.dimensions_text || '';
+  setRationale(t.rationale || '');
+  updateCombos();
+  if (t.dimensions_text) previewPrompts();
+}
+
+async function activateTask(id) {
+  await fetch(`/api/tasks/${id}/activate`, {method:'POST'});
+  banner('已切换当前生成任务', 'ok');
+  fetchTasks(); fetchStatus();
+}
+
+async function expandTask() {
+  const theme = document.getElementById('tTheme').value.trim();
+  if (!theme) { banner('请先用一句话告诉 Agent 你想看什么', 'err'); return; }
+  const btn = document.getElementById('btnExpand'); btn.disabled = true;
+  banner('Agent 正在思考正交视觉维度并生成无冲突词库（固定 9:16 768×1344）…');
+  try {
+    const payload = { theme };
+    const nd = document.getElementById('eDims').value.trim();
+    const nv = document.getElementById('eVals').value.trim();
+    if (nd) payload.num_dimensions = Number(nd);
+    if (nv) payload.values_per_dim = Number(nv);
+    const r = await fetch('/api/expand', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload)
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '拆解失败');
+    if (d.task_name) document.getElementById('tName').value = d.task_name;
+    setRationale(d.rationale || '');
+    document.getElementById('tPrefix').value = d.prompt_prefix || '';
+    document.getElementById('tSuffix').value = d.prompt_suffix || '';
+    document.getElementById('tDimsText').value = d.plaintext || '';
+    updateCombos();
+    renderPreviewPrompts(d.sample_prompts || []);
+    banner(`Agent 拆解完成（${d.model_used}，${d.elapsed_s}s）：${(d.dimensions||[]).length} 个正交维度，共 ${d.total_combinations.toLocaleString()} 种组合，画幅固定 9:16 (768×1344)。`, 'ok');
+  } catch (e) { banner('拆解失败：' + e.message, 'err'); }
+  finally { btn.disabled = false; }
+}
+
+async function saveTask(asNew) {
+  const dimsText = document.getElementById('tDimsText').value.trim();
+  if (!dimsText) { banner('请填写至少一个属性维度', 'err'); return; }
+  const model = normFeedModel(document.getElementById('tModel').value);
+  const isDmd2 = model.startsWith('dmd2_');
+  const ratText = document.getElementById('tRationaleBox').textContent.replace(/^Agent 拆解说明：/, '').trim();
+  const payload = {
+    name: document.getElementById('tName').value.trim() || 'Feed Task',
+    seed_theme: document.getElementById('tTheme').value.trim(),
+    rationale: ratText,
+    prompt_prefix: document.getElementById('tPrefix').value.trim(),
+    prompt_suffix: document.getElementById('tSuffix').value.trim(),
+    aspect_ratios: ['9:16'], model,
+    steps: isDmd2 ? 4 : 8,
+    cfg: isDmd2 ? 1.0 : 1.5,
+    scheduler: isDmd2 ? 'lcm' : 'euler_a',
+    negative_prompt: isDmd2 ? '' : 'blurry, low quality, deformed, watermark',
+    dimensions_text: dimsText,
+    active: asNew,
+  };
+  const url = asNew || !editingTaskId ? '/api/tasks' : `/api/tasks/${editingTaskId}`;
+  const method = asNew || !editingTaskId ? 'POST' : 'PUT';
+  const r = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+  if (!r.ok) { banner('保存任务失败', 'err'); return; }
+  const saved = await r.json();
+  editingTaskId = saved.id;
+  banner('任务已保存', 'ok');
+  fetchTasks(); fetchStatus();
+}
+
+async function toggleWorker() {
+  const ep = running ? '/api/worker/stop' : '/api/worker/start';
+  await fetch(ep, {method:'POST'});
+  await fetchStatus();
+}
+
+function switchTab(t) {
+  curTab = t;
+  document.getElementById('tabLatest').classList.toggle('active', t==='latest');
+  document.getElementById('tabMarked').classList.toggle('active', t==='marked');
+  loadGallery();
+}
+
+async function toggleMark(id, next) {
+  await fetch(`/api/items/${id}/mark`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({marked: next})});
+  loadGallery(); fetchStatus();
+}
+
+async function loadGallery() {
+  const url = curTab === 'latest' ? '/api/feed/manifest?limit=48&order=desc' : '/api/marks?limit=100';
+  const d = await (await fetch(url)).json();
+  const g = document.getElementById('gallery');
+  if (!d.items || !d.items.length) { g.innerHTML = '<div class="sub">暂无图片</div>'; return; }
+  g.innerHTML = d.items.map(it => {
+    const imgSrc = it.webp_url || it.png_url || '';
+    const hf = it.hf_shard ? `<div class="sub">HF: ${it.hf_repo}/${it.hf_shard} :: ${it.hf_member}</div>` : `<div class="sub">${it.archive_state}</div>`;
+    return `<div class="tile">
+      ${imgSrc ? `<img src="${imgSrc}" loading="lazy"/>` : `<div style="aspect-ratio:3/4;display:flex;align-items:center;justify-content:center;color:#8da0bd;font-size:12px">已从本地缓存轮换</div>`}
+      <button class="heart ${it.marked ? 'on' : ''}" onclick="toggleMark('${it.id}', ${!it.marked})">${it.marked ? '♥' : '♡'}</button>
+      <div class="meta">
+        <div>#${it.seq} · ${it.width}×${it.height} · ${fmtBytes(it.webp_bytes)}</div>
+        <div class="prompt" title="${it.prompt.replace(/"/g,'&quot;')}">${it.prompt}</div>
+        ${hf}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+fetchConfig(); fetchTasks(); fetchStatus(); loadGallery();
+setInterval(() => { fetchStatus(); }, 5000);
+</script>
+</body>
+</html>

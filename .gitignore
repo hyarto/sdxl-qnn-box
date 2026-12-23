@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+config.json
+*.env.local
+*.bin
+*.dlc
+*.onnx
+*.tar
+*.apk
+*.keystore
+png_staging/
+product/
+staging/
+shards_tmp/
+data/

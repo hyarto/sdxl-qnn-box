@@ -1,0 +1,15 @@
+[Unit]
+Description=EmbeddingGemma-2 Multimodal Embedding Server (Hexagon HTP0)
+After=network.target eth0-dhcp.service init_display.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/data/local/tmp/start_embeddinggemma2.sh
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

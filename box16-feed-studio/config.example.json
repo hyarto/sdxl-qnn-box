@@ -1,0 +1,26 @@
+{
+  "openai": {
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "",
+    "model": "gpt-4o-mini"
+  },
+  "hf": {
+    "token": "",
+    "repo_id": "your-user/sdxl-feed-archive",
+    "endpoint": "https://huggingface.co",
+    "shard_min_images": 500,
+    "shard_max_mb": 250,
+    "local_png_max_gb": 10.0,
+    "enabled": true,
+    "remote_archiver_url": "http://192.168.124.15:18095"
+  },
+  "product": {
+    "max_bytes": 8589934592,
+    "webp_quality": 82
+  },
+  "worker": {
+    "running": false,
+    "concurrency": 2,
+    "cooldown_s": 0.1
+  }
+}

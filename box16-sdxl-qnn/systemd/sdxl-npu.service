@@ -1,0 +1,15 @@
+[Unit]
+Description=SDXL 1024px QNN HTP0 Backend (dmd2_sdxl_4step_1024, resident NO_CLIP)
+After=network.target eth0-dhcp.service init_display.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/data/sdxl_qnn/start_sdxl.sh
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

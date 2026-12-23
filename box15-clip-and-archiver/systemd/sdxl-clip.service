@@ -1,0 +1,15 @@
+[Unit]
+Description=SDXL CPU-only CLIP-L + CLIP-G Encoder Service (:18082)
+After=network.target eth0-dhcp.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/data/sdxl_clip/start_sdxl_clip.sh
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

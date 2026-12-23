@@ -1,0 +1,20 @@
+[Unit]
+Description=EmbeddingGemma-2 Transparent Proxy & Memory Guard (:18080 -> :18081)
+After=network.target eth0-dhcp.service embeddinggemma2-llama.service
+Wants=embeddinggemma2-llama.service
+
+[Service]
+Type=simple
+Environment="PROXY_HOST=0.0.0.0"
+Environment="PROXY_PORT=18080"
+Environment="BACKEND_URL=http://127.0.0.1:18081"
+Environment="BACKEND_SVC=embeddinggemma2-llama.service"
+Environment="MEM_THRESHOLD_MB=1200"
+ExecStart=/usr/bin/python3 /data/local/tmp/embeddinggemma2_proxy.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

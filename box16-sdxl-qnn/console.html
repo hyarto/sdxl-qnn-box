@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SDXL 双机 NPU 管理控制台</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --panel2: #162033;
+    --border: #243249;
+    --text: #e5edf8;
+    --muted: #8da0bd;
+    --accent: #38bdf8;
+    --accent-dim: rgba(56,189,248,0.14);
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(11,17,32,0.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: 0.2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel2); color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.ok { color: #86efac; border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.12); }
+  .pill.ok .dot { background: var(--ok); }
+  .pill.warn { color: #fcd34d; border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.12); }
+  .pill.warn .dot { background: var(--warn); }
+  .pill.err { color: #fca5a5; border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.12); }
+  .pill.err .dot { background: var(--err); }
+  .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  a.btn, button {
+    font: inherit; font-size: 13px; font-weight: 550; cursor: pointer;
+    padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel2); color: var(--text); text-decoration: none;
+    transition: background .15s, border-color .15s, opacity .15s;
+  }
+  a.btn:hover, button:hover:not(:disabled) { border-color: var(--accent); background: #1c2942; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #0369a1; }
+  button.danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+  button.danger:hover:not(:disabled) { background: rgba(239,68,68,0.25); }
+  label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+
+  main { max-width: 1380px; margin: 0 auto; padding: 18px 20px 36px; display: flex; flex-direction: column; gap: 18px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .playground-grid { display: grid; grid-template-columns: minmax(360px, 460px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 980px) { .grid-2, .playground-grid { grid-template-columns: 1fr; } }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .card-title { font-size: 14px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 8px; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .kv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  @media (max-width: 560px) { .kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kv { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .kv .k { font-size: 11px; color: var(--muted); }
+  .kv .v { font-size: 15px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .bar-wrap { margin-top: 10px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .bar { height: 7px; border-radius: 99px; background: #0d1526; overflow: hidden; border: 1px solid var(--border); }
+  .bar > div { height: 100%; background: var(--accent); transition: width .35s; }
+  .bar > div.warn { background: var(--warn); }
+  .bar > div.err { background: var(--err); }
+  .svc-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+
+  .model-card {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  }
+  .model-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.28) inset; }
+  .model-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .model-name { font-size: 14px; font-weight: 650; }
+  .model-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .model-desc { font-size: 12.5px; color: var(--muted); }
+  .model-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: #0f172a; border: 1px solid var(--border); color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabs { display: inline-flex; background: #0d1526; border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+  .tab { border: 0; background: transparent; color: var(--muted); padding: 5px 10px; border-radius: 6px; font-size: 12px; }
+  .tab.active { background: var(--panel2); color: var(--text); }
+  .field { margin-bottom: 11px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  textarea, input[type=text], input[type=number], select {
+    width: 100%; background: #0d1526; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px;
+  }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  textarea:focus, input:focus, select:focus { outline: none; border-color: var(--accent); }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .preset { font-size: 11.5px; padding: 3px 8px; border-radius: 6px; background: #0f172a; border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .preset:hover { border-color: var(--accent); color: var(--text); }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .seed-row { display: flex; gap: 6px; }
+
+  .i2i-panel {
+    background: #0d1526; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 11px;
+  }
+  .i2i-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+  .canvas-wrap {
+    position: relative; width: 100%; aspect-ratio: 1/1; max-width: 340px; margin: 6px auto 8px;
+    background: #060a14; border: 1px dashed var(--border); border-radius: 8px; overflow: hidden;
+    touch-action: none;
+  }
+  .canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #maskCanvas { cursor: crosshair; opacity: 0.65; }
+  .canvas-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; pointer-events: none; text-align: center; padding: 16px; }
+
+  .preview-box {
+    min-height: 360px; background: #0d1526; border: 1px dashed var(--border); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+  }
+  .preview-box img { max-width: 100%; max-height: 620px; display: block; border-radius: 6px; }
+  .preview-placeholder { color: var(--muted); font-size: 13px; text-align: center; padding: 24px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  .batch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; width: 100%; padding: 10px; }
+  .batch-item { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: pointer; }
+  .batch-item img { width: 100%; aspect-ratio: 1/1; object-fit: cover; display: block; }
+  .batch-item .meta { padding: 6px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .history-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-top: 10px; }
+  .hist-item { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: pointer; transition: border-color .15s; }
+  .hist-item:hover { border-color: var(--accent); }
+  .hist-item img { width: 100%; aspect-ratio: 1/1; object-fit: cover; display: block; }
+  .hist-item .cap { font-size: 10.5px; color: var(--muted); padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .banner {
+    display: none; padding: 10px 14px; border-radius: 8px; font-size: 13px;
+    border: 1px solid rgba(56,189,248,0.4); background: var(--accent-dim); color: #bae6fd;
+  }
+  .banner.show { display: block; }
+  .banner.err { border-color: rgba(239,68,68,0.45); background: rgba(239,68,68,0.12); color: #fecaca; }
+  .banner.ok { border-color: rgba(34,197,94,0.45); background: rgba(34,197,94,0.12); color: #bbf7d0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>SDXL 双机 NPU 管理控制台</h1>
+    <span id="overallBadge" class="pill"><span class="dot"></span>检测中…</span>
+    <span id="activeModelBadge" class="pill">模型: -</span>
+  </div>
+  <div class="header-actions">
+    <label class="toggle"><input type="checkbox" id="autoRefresh" checked /> 自动刷新 (5s)</label>
+    <button onclick="refreshAll()">立即刷新</button>
+    <a class="btn" href="http://192.168.124.16:18090/" target="_blank">24h Feed 工坊 (:18090)</a>
+    <a class="btn" href="/docs" target="_blank">Swagger /docs</a>
+    <a class="btn" href="/openapi.json" target="_blank">OpenAPI JSON</a>
+  </div>
+</header>
+
+<main>
+  <div id="banner" class="banner"></div>
+
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Box .16 — NPU 生图节点 &amp; 代理</h2>
+          <div class="sub" id="b16Sub">192.168.124.16:18080 → :18081 (NO_CLIP 常驻 HTP0 + VAEEncoder)</div>
+        </div>
+        <button class="danger" id="btnRestartNpu" onclick="restartNpu()">重启 NPU 后端</button>
+      </div>
+      <div class="bar-wrap">
+        <div class="bar-label"><span>内存占用 (可用 / 总计)</span><span id="b16MemText">-</span></div>
+        <div class="bar"><div id="b16MemBar" style="width:0%"></div></div>
+      </div>
+      <div class="bar-wrap">
+        <div class="bar-label"><span>/data 存储</span><span id="b16DiskText">-</span></div>
+        <div class="bar"><div id="b16DiskBar" style="width:0%"></div></div>
+      </div>
+      <div class="kv-grid">
+        <div class="kv"><div class="k">Swap 已用</div><div class="v" id="b16Swap">-</div></div>
+        <div class="kv"><div class="k">最高温度</div><div class="v" id="b16Temp">-</div></div>
+        <div class="kv"><div class="k">负载 (1m/5m)</div><div class="v" id="b16Load">-</div></div>
+        <div class="kv"><div class="k">请求 / 成功</div><div class="v" id="b16Req">-</div></div>
+        <div class="kv"><div class="k">均耗时 (CLIP / NPU)</div><div class="v" id="b16Avg">-</div></div>
+        <div class="kv"><div class="k">切模型 / 故障重启</div><div class="v" id="b16Switches">-</div></div>
+      </div>
+      <div class="svc-row" id="b16Svcs"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Box .15 — CLIP 编码节点 &amp; EmbeddingGemma-2</h2>
+          <div class="sub">192.168.124.15:18082 (CPU MNN) &amp; :18080 (HTP0)</div>
+        </div>
+        <span id="b15ClipPill" class="pill"><span class="dot"></span>CLIP</span>
+      </div>
+      <div class="bar-wrap">
+        <div class="bar-label"><span>EmbeddingGemma-2 节点可用内存</span><span id="b15MemText">-</span></div>
+        <div class="bar"><div id="b15MemBar" style="width:0%"></div></div>
+      </div>
+      <div class="kv-grid">
+        <div class="kv"><div class="k">CLIP 探测延迟</div><div class="v" id="b15ClipMs">-</div></div>
+        <div class="kv"><div class="k">Gemma 服务状态</div><div class="v" id="b15GemmaState">-</div></div>
+        <div class="kv"><div class="k">Gemma 内存阈值</div><div class="v" id="b15GemmaThr">-</div></div>
+        <div class="kv"><div class="k">Gemma 请求数</div><div class="v" id="b15GemmaReq">-</div></div>
+        <div class="kv"><div class="k">Gemma 重启数</div><div class="v" id="b15GemmaRst">-</div></div>
+        <div class="kv"><div class="k">CLIP 错误累计</div><div class="v" id="b16ClipErr">-</div></div>
+      </div>
+      <div class="svc-row" id="b15Svcs"></div>
+    </div>
+  </section>
+
+  <section class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">模型权重与热切换</h2>
+          <div class="sub">1024px 模型支持比例裁切/图生图/局部重绘；原生 768×1344 (9:16) 模型专注直出竖屏文生图</div>
+        </div>
+        <span id="switchMeta" class="sub"></span>
+      </div>
+    <div class="grid-2" id="modelsGrid"></div>
+  </section>
+
+  <section class="playground-grid">
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">在线生图测试</h2>
+        <div class="tabs">
+          <button class="tab active" id="tabSingle" onclick="setMode('single')">文生图</button>
+          <button class="tab" id="tabBatch" onclick="setMode('batch')">批量</button>
+          <button class="tab" id="tabI2i" onclick="setMode('i2i')">图生图 / 局部重绘</button>
+        </div>
+      </div>
+
+      <div id="i2iPanel" class="i2i-panel" style="display:none">
+        <div class="i2i-actions">
+          <label class="btn" style="font-size:12px; padding:5px 10px; cursor:pointer;">
+            上传底图 <input type="file" id="srcFile" accept="image/*" style="display:none" onchange="handleFileUpload(event)" />
+          </label>
+          <button type="button" style="font-size:12px; padding:5px 10px;" onclick="usePreviewAsSource()">用当前预览图作为底图</button>
+          <button type="button" style="font-size:12px; padding:5px 10px;" onclick="clearMask()">清空蒙版</button>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="srcCanvas" width="1024" height="1024"></canvas>
+          <canvas id="maskCanvas" width="1024" height="1024"></canvas>
+          <div class="canvas-hint" id="canvasHint">上传底图或点击「用当前预览图作为底图」<br/>启用蒙版后可在图上直接涂抹白色重绘区域</div>
+        </div>
+        <label class="toggle" style="margin-bottom:8px;">
+          <input type="checkbox" id="useMask" onchange="toggleMaskVisibility()" /> 启用蒙版局部重绘 (Inpaint，白色=重绘 / 黑色=保留)
+        </label>
+        <div class="row-2">
+          <div>
+            <div class="bar-label"><span>画笔粗细</span><span id="brushVal">64 px</span></div>
+            <input type="range" id="brushSize" min="16" max="180" value="64" oninput="document.getElementById('brushVal').textContent=this.value+' px'" />
+          </div>
+          <div>
+            <div class="bar-label"><span>重绘强度 (denoise)</span><span id="denoiseVal">0.65</span></div>
+            <input type="range" id="denoiseStrength" min="0.1" max="1.0" step="0.05" value="0.65" oninput="document.getElementById('denoiseVal').textContent=Number(this.value).toFixed(2)" />
+          </div>
+        </div>
+      </div>
+
+      <div class="field" id="singlePromptWrap">
+        <label for="prompt">Prompt</label>
+        <textarea id="prompt" rows="3" placeholder="输入英文提示词…">a photorealistic red panda sitting in a snowy pine forest, golden hour sunlight, shallow depth of field, 8k</textarea>
+        <div class="presets">
+          <span class="preset" onclick="usePreset(0)">红熊猫雪林</span>
+          <span class="preset" onclick="usePreset(1)">赛博东京雨夜</span>
+          <span class="preset" onclick="usePreset(2)">咖啡馆人像</span>
+          <span class="preset" onclick="usePreset(3)">法棍面包静物</span>
+        </div>
+      </div>
+
+      <div class="field" id="batchPromptWrap" style="display:none">
+        <label for="batchPrompts">Prompts（每行一条，自动走 .15/.16 tik-tok 流水线）</label>
+        <textarea id="batchPrompts" rows="5">a photorealistic red panda sitting in a snowy pine forest, golden hour
+cyberpunk neon street in tokyo rain, reflective puddles, cinematic
+freshly baked sourdough bread loaf on rustic linen tablecloth, food photography
+tranquil japanese bamboo forest path with glowing stone lanterns, morning fog</textarea>
+      </div>
+
+      <div class="field">
+        <label for="negPrompt">Negative Prompt</label>
+        <input id="negPrompt" type="text" value="" placeholder="CFG=1.0 时通常留空" />
+      </div>
+
+      <div class="row-3">
+        <div class="field">
+          <label for="steps">Steps</label>
+          <input id="steps" type="number" min="1" max="50" value="4" />
+        </div>
+        <div class="field">
+          <label for="cfg">CFG</label>
+          <input id="cfg" type="number" min="1" max="15" step="0.1" value="1.0" />
+        </div>
+        <div class="field">
+          <label for="scheduler">Scheduler</label>
+          <select id="scheduler">
+            <option value="lcm">lcm</option>
+            <option value="euler_a">euler_a</option>
+            <option value="euler">euler</option>
+            <option value="dpm">dpm</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row-3">
+        <div class="field">
+          <label id="aspectLabel" for="aspectRatio">画幅比例</label>
+          <select id="aspectRatio">
+            <option value="1:1">1:1 (1024×1024)</option>
+            <option value="16:9">16:9 (1024×576)</option>
+            <option value="9:16">9:16 (576×1024)</option>
+            <option value="4:3">4:3 (1024×768)</option>
+            <option value="3:4">3:4 (768×1024)</option>
+            <option value="3:2">3:2 (1024×680)</option>
+            <option value="2:3">2:3 (680×1024)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="seed">Seed（空=随机）</label>
+          <div class="seed-row">
+            <input id="seed" type="number" placeholder="随机" />
+            <button type="button" onclick="randSeed()" title="随机 Seed">🎲</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="fmt">格式</label>
+          <select id="fmt">
+            <option value="png">PNG</option>
+            <option value="jpeg">JPEG</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:10px; align-items:center; margin-top:4px;">
+        <button class="primary" id="btnGen" style="flex:1" onclick="generate()">开始生成</button>
+        <span id="genTimer" class="sub" style="min-width:60px; text-align:right; font-variant-numeric:tabular-nums;"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">生成预览</h2>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="btnToI2i" style="display:none" onclick="sendPreviewToI2i()">送入图生图</button>
+          <a class="btn" id="btnDownload" style="display:none" download="sdxl.png">下载原图</a>
+        </div>
+      </div>
+      <div class="preview-box" id="previewBox">
+        <div class="preview-placeholder">点击左侧「开始生成」即可测试双机异步流水线<br/>支持 16:9 / 9:16 等比例（aspect_pad_inpaint）、图生图与蒙版局部重绘</div>
+      </div>
+      <div class="badges" id="previewBadges"></div>
+
+      <div style="margin-top:16px;">
+        <div class="card-head" style="margin-bottom:4px;">
+          <span class="sub">最近生成历史（保留于浏览器内存，最多 12 张，方便对比）</span>
+          <button class="tab" onclick="clearHistory()">清空</button>
+        </div>
+        <div class="history-strip" id="historyStrip"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const PRESETS = [
+  "a photorealistic red panda sitting in a snowy pine forest, golden hour sunlight, shallow depth of field, 8k",
+  "cyberpunk neon street in tokyo rain, reflective puddles, cinematic moody lighting, 35mm photography",
+  "photorealistic close-up portrait of a young woman barista smiling in a cozy sunlit cafe, shallow depth of field, film grain",
+  "freshly baked sourdough bread loaf sliced on a rustic linen tablecloth with butter and rosemary, food photography"
+];
+
+let mode = 'single';
+let activeModel = null;
+let modelCatalog = [];
+let initializedDefaults = false;
+let historyItems = [];
+let currentPreviewUrl = null;
+let timerHandle = null;
+let refreshHandle = null;
+let busySwitching = false;
+
+// Canvas state for img2img / inpaint
+const srcCanvas = document.getElementById('srcCanvas');
+const srcCtx = srcCanvas.getContext('2d');
+const maskCanvas = document.getElementById('maskCanvas');
+const maskCtx = maskCanvas.getContext('2d');
+let hasSourceImage = false;
+let drawing = false;
+let lastPt = null;
+
+function initMaskCanvas() {
+  maskCtx.fillStyle = '#000';
+  maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
+}
+initMaskCanvas();
+toggleMaskVisibility();
+
+function toggleMaskVisibility() {
+  maskCanvas.style.display = document.getElementById('useMask').checked ? 'block' : 'none';
+}
+function clearMask() { initMaskCanvas(); }
+
+function getCanvasPos(ev) {
+  const rect = maskCanvas.getBoundingClientRect();
+  return {
+    x: (ev.clientX - rect.left) * (maskCanvas.width / rect.width),
+    y: (ev.clientY - rect.top) * (maskCanvas.height / rect.height),
+  };
+}
+maskCanvas.addEventListener('pointerdown', (ev) => {
+  if (!hasSourceImage || !document.getElementById('useMask').checked) return;
+  drawing = true;
+  maskCanvas.setPointerCapture(ev.pointerId);
+  lastPt = getCanvasPos(ev);
+  drawStroke(lastPt, lastPt);
+});
+maskCanvas.addEventListener('pointermove', (ev) => {
+  if (!drawing) return;
+  const pt = getCanvasPos(ev);
+  drawStroke(lastPt, pt);
+  lastPt = pt;
+});
+maskCanvas.addEventListener('pointerup', () => { drawing = false; lastPt = null; });
+maskCanvas.addEventListener('pointercancel', () => { drawing = false; lastPt = null; });
+
+function drawStroke(a, b) {
+  const r = Number(document.getElementById('brushSize').value);
+  maskCtx.strokeStyle = '#fff';
+  maskCtx.fillStyle = '#fff';
+  maskCtx.lineWidth = r;
+  maskCtx.lineCap = 'round';
+  maskCtx.lineJoin = 'round';
+  maskCtx.beginPath();
+  maskCtx.moveTo(a.x, a.y);
+  maskCtx.lineTo(b.x, b.y);
+  maskCtx.stroke();
+}
+
+function loadSourceFromUrl(url) {
+  const img = new Image();
+  img.onload = () => {
+    srcCtx.fillStyle = '#000';
+    srcCtx.fillRect(0, 0, srcCanvas.width, srcCanvas.height);
+    // Cover/center-fit preserving aspect onto 1024x1024 canvas
+    const scale = Math.min(srcCanvas.width / img.width, srcCanvas.height / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    const dx = (srcCanvas.width - dw) / 2;
+    const dy = (srcCanvas.height - dh) / 2;
+    srcCtx.drawImage(img, dx, dy, dw, dh);
+    hasSourceImage = true;
+    document.getElementById('canvasHint').style.display = 'none';
+    showBanner('底图已加载（1024×1024 居中适配），如要局部重绘请勾选「启用蒙版局部重绘」并涂抹白色区域。', 'ok');
+  };
+  img.src = url;
+}
+function handleFileUpload(ev) {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => loadSourceFromUrl(rd.result);
+  rd.readAsDataURL(f);
+}
+function usePreviewAsSource() {
+  if (!currentPreviewUrl) {
+    showBanner('当前没有可用的预览图，请先生成一张或上传本地图片。', 'err');
+    return;
+  }
+  loadSourceFromUrl(currentPreviewUrl);
+}
+function sendPreviewToI2i() {
+  if (!currentPreviewUrl) return;
+  setMode('i2i');
+  loadSourceFromUrl(currentPreviewUrl);
+}
+
+function showBanner(msg, kind='') {
+  const el = document.getElementById('banner');
+  el.textContent = msg;
+  el.className = 'banner show' + (kind ? ' ' + kind : '');
+}
+function hideBanner() { document.getElementById('banner').className = 'banner'; }
+function fmtUptime(s) {
+  s = Math.floor(s || 0);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return (d ? d + 'd ' : '') + h + 'h ' + m + 'm';
+}
+function setPill(el, cls, text) {
+  el.className = 'pill ' + cls;
+  el.innerHTML = '<span class="dot"></span>' + text;
+}
+function setBar(el, pct, thrWarn=false, thrErr=false) {
+  pct = Math.max(0, Math.min(100, pct));
+  el.style.width = pct.toFixed(1) + '%';
+  el.className = thrErr ? 'err' : (thrWarn ? 'warn' : '');
+}
+function setMode(m) {
+  mode = m;
+  document.getElementById('tabSingle').classList.toggle('active', m === 'single');
+  document.getElementById('tabBatch').classList.toggle('active', m === 'batch');
+  document.getElementById('tabI2i').classList.toggle('active', m === 'i2i');
+  document.getElementById('singlePromptWrap').style.display = (m === 'single' || m === 'i2i') ? '' : 'none';
+  document.getElementById('batchPromptWrap').style.display = m === 'batch' ? '' : 'none';
+  document.getElementById('i2iPanel').style.display = m === 'i2i' ? '' : 'none';
+  document.getElementById('btnGen').textContent =
+    m === 'batch' ? '批量流水线生成' : (m === 'i2i' ? '执行图生图 / 局部重绘' : '开始生成');
+}
+function usePreset(i) { document.getElementById('prompt').value = PRESETS[i]; }
+function randSeed() { document.getElementById('seed').value = Math.floor(Math.random() * 2147483647); }
+function applyDefaults(d) {
+  if (!d) return;
+  document.getElementById('steps').value = d.steps;
+  document.getElementById('cfg').value = d.cfg;
+  document.getElementById('scheduler').value = d.scheduler;
+  document.getElementById('negPrompt').value = d.negative_prompt || '';
+}
+
+async function fetchStatus() {
+  try {
+    const r = await fetch('/api/system/status');
+    const data = await r.json();
+    const b16 = data.box16;
+    const b15 = data.box15;
+    const st = b16.stats || {};
+    activeModel = b16.active_model;
+
+    const allOk = b16.npu_ok && b15.clip_ok && !b16.switching;
+    if (b16.switching || busySwitching) {
+      setPill(document.getElementById('overallBadge'), 'warn', '模型切换中…');
+    } else if (allOk) {
+      setPill(document.getElementById('overallBadge'), 'ok', '双机服务正常');
+    } else {
+      setPill(document.getElementById('overallBadge'), 'err', '部分服务异常');
+    }
+    document.getElementById('activeModelBadge').textContent = '当前模型: ' + (b16.active_model || '-');
+    document.getElementById('b16Sub').textContent = `${b16.hostname} · Uptime ${fmtUptime(b16.uptime_s)} · 阈值 ${b16.mem.threshold_mb} MB`;
+
+    const memUsedPct = b16.mem.total_mb ? (b16.mem.used_mb / b16.mem.total_mb) * 100 : 0;
+    document.getElementById('b16MemText').textContent = `可用 ${b16.mem.available_mb} MB / 共 ${b16.mem.total_mb} MB`;
+    setBar(document.getElementById('b16MemBar'), memUsedPct, b16.mem.available_mb < b16.mem.threshold_mb + 400, b16.mem.available_mb < b16.mem.threshold_mb);
+
+    const diskPct = b16.disk_data.total_gb ? (b16.disk_data.used_gb / b16.disk_data.total_gb) * 100 : 0;
+    document.getElementById('b16DiskText').textContent = `剩余 ${b16.disk_data.free_gb} GB / 共 ${b16.disk_data.total_gb} GB`;
+    setBar(document.getElementById('b16DiskBar'), diskPct, diskPct > 85, diskPct > 95);
+
+    document.getElementById('b16Swap').textContent = `${b16.swap.used_mb} / ${b16.swap.total_mb} MB`;
+    document.getElementById('b16Temp').textContent = b16.max_temp_c != null ? `${b16.max_temp_c} °C` : '-';
+    document.getElementById('b16Load').textContent = b16.loadavg ? `${b16.loadavg[0].toFixed(2)} / ${b16.loadavg[1].toFixed(2)}` : '-';
+    document.getElementById('b16Req').textContent = `${st.requests ?? 0} / ${st.succeeded ?? 0}`;
+    document.getElementById('b16Avg').textContent = (st.avg_clip_s != null && st.avg_npu_s != null) ? `${st.avg_clip_s.toFixed(2)}s / ${st.avg_npu_s.toFixed(2)}s` : '-';
+    document.getElementById('b16Switches').textContent = `${st.model_switches ?? 0} / ${st.restarts ?? 0}`;
+    document.getElementById('b16ClipErr').textContent = `${st.clip_errors ?? 0}`;
+
+    const npuCls = b16.services.sdxl_npu === 'active' && b16.npu_ok ? 'ok' : (b16.switching ? 'warn' : 'err');
+    const prxCls = b16.services.sdxl_proxy === 'active' ? 'ok' : 'err';
+    document.getElementById('b16Svcs').innerHTML =
+      `<span class="pill ${npuCls}"><span class="dot"></span>sdxl-npu: ${b16.services.sdxl_npu}${b16.npu_latency_ms != null ? ' (' + b16.npu_latency_ms + 'ms)' : ''}</span>` +
+      `<span class="pill ${prxCls}"><span class="dot"></span>sdxl-proxy: ${b16.services.sdxl_proxy}</span>` +
+      (st.last_batch_avg_s != null ? `<span class="chip">最近 Batch 均耗时: ${st.last_batch_avg_s}s/张</span>` : '');
+
+    setPill(document.getElementById('b15ClipPill'), b15.clip_ok ? 'ok' : 'err', b15.clip_ok ? 'CLIP 正常' : 'CLIP 离线');
+    document.getElementById('b15ClipMs').textContent = b15.clip_latency_ms != null ? `${b15.clip_latency_ms} ms` : '离线';
+    const gh = b15.gemma_health || {};
+    document.getElementById('b15GemmaState').textContent = b15.gemma_ok ? (gh.status || 'ok') : '离线';
+    document.getElementById('b15GemmaThr').textContent = gh.mem_threshold_mb != null ? `${gh.mem_threshold_mb} MB` : '-';
+    document.getElementById('b15GemmaReq').textContent = gh.requests != null ? `${gh.requests}` : '-';
+    document.getElementById('b15GemmaRst').textContent = gh.restarts != null ? `${gh.restarts}` : '-';
+
+    if (gh.mem_available_mb != null) {
+      const pct = Math.max(0, Math.min(100, (1 - gh.mem_available_mb / 7230) * 100));
+      document.getElementById('b15MemText').textContent = `可用 ${gh.mem_available_mb} MB / 阈值 ${gh.mem_threshold_mb} MB`;
+      setBar(document.getElementById('b15MemBar'), pct, gh.mem_available_mb < gh.mem_threshold_mb + 400, gh.mem_available_mb < gh.mem_threshold_mb);
+    } else {
+      document.getElementById('b15MemText').textContent = '无法获取';
+      setBar(document.getElementById('b15MemBar'), 0);
+    }
+    document.getElementById('b15Svcs').innerHTML =
+      `<span class="pill ${b15.clip_ok ? 'ok' : 'err'}"><span class="dot"></span>sdxl-clip:18082</span>` +
+      `<span class="pill ${b15.gemma_ok ? 'ok' : 'err'}"><span class="dot"></span>embeddinggemma2:18080</span>`;
+  } catch (e) {
+    setPill(document.getElementById('overallBadge'), 'err', '连接失败');
+  }
+}
+
+const AR_OPTIONS_1024 = [
+  ['1:1', '1:1 (1024×1024)'],
+  ['16:9', '16:9 (1024×576)'],
+  ['9:16', '9:16 (576×1024)'],
+  ['4:3', '4:3 (1024×768)'],
+  ['3:4', '3:4 (768×1024)'],
+  ['3:2', '3:2 (1024×680)'],
+  ['2:3', '2:3 (680×1024)'],
+];
+
+function getActiveModelMeta() {
+  return modelCatalog.find(m => m.id === activeModel) || null;
+}
+
+function syncUiToActiveModel() {
+  const cur = getActiveModelMeta();
+  if (!cur) return;
+  const arSel = document.getElementById('aspectRatio');
+  const arLabel = document.getElementById('aspectLabel');
+  const tabI2i = document.getElementById('tabI2i');
+  const btnToI2i = document.getElementById('btnToI2i');
+  const canI2i = !!cur.supports_img2img;
+
+  if (!canI2i) {
+    arLabel.textContent = '输出分辨率（原生固定）';
+    arSel.innerHTML = `<option value="">原生 9:16 (${cur.width}×${cur.height})</option>`;
+    arSel.disabled = true;
+    tabI2i.disabled = true;
+    tabI2i.title = `当前原生 ${cur.width}×${cur.height} 模型无 VAEEncoder，请先切换到 1024×1024 模型`;
+    if (mode === 'i2i') setMode('single');
+    btnToI2i.style.display = 'none';
+  } else {
+    const prevVal = arSel.value;
+    arLabel.textContent = '画幅比例';
+    arSel.innerHTML = AR_OPTIONS_1024.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+    arSel.value = AR_OPTIONS_1024.some(([v]) => v === prevVal) ? prevVal : '1:1';
+    arSel.disabled = false;
+    tabI2i.disabled = false;
+    tabI2i.title = '';
+    btnToI2i.style.display = currentPreviewUrl ? '' : 'none';
+  }
+}
+
+async function fetchModels() {
+  const r = await fetch('/api/models');
+  const data = await r.json();
+  activeModel = data.active_model;
+  modelCatalog = data.models || [];
+  if (!initializedDefaults) {
+    const cur = getActiveModelMeta();
+    if (cur) applyDefaults(cur.defaults);
+    initializedDefaults = true;
+  }
+  syncUiToActiveModel();
+  renderModels();
+}
+
+function renderModels() {
+  const grid = document.getElementById('modelsGrid');
+  grid.innerHTML = modelCatalog.map(m => {
+    const isAct = m.id === activeModel;
+    const d = m.defaults || {};
+    const btn = isAct
+      ? `<button disabled>当前运行中</button>`
+      : `<button class="primary" ${(!m.available || busySwitching) ? 'disabled' : ''} onclick="switchModel('${m.id}')">切换到此模型</button>`;
+    return `
+      <div class="model-card ${isAct ? 'active' : ''}">
+        <div>
+          <div class="model-head">
+            <div>
+              <div class="model-name">${m.name}</div>
+              <div class="model-id">${m.id}</div>
+            </div>
+            <span class="pill ${isAct ? 'ok' : (m.available ? '' : 'err')}"><span class="dot"></span>${isAct ? '已激活' : (m.available ? '就绪' : '缺权重')}</span>
+          </div>
+          <p class="model-desc" style="margin:8px 0 10px;">${m.description}</p>
+          <div class="model-meta">
+            <span class="chip">${m.resolution || '1024x1024'}</span>
+            <span class="chip">UNet ${m.unet_mb ?? '?'} MB</span>
+            <span class="chip">VAE Dec ${m.vae_mb ?? '?'} MB</span>
+            ${m.supports_img2img ? `<span class="chip">VAE Enc ${m.vae_enc_mb} MB (i2i/inpaint)</span>` : `<span class="chip">txt2img only</span>`}
+            <span class="chip">steps=${d.steps}</span>
+            <span class="chip">cfg=${d.cfg}</span>
+            <span class="chip">${d.scheduler}</span>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <button class="tab" onclick='applyDefaults(${JSON.stringify(d)})'>填入推荐参数</button>
+          ${btn}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function switchModel(id) {
+  if (busySwitching) return;
+  busySwitching = true;
+  renderModels();
+  showBanner(`正在切换模型到 ${id}，并重启 sdxl-npu.service（约 7–15 秒）…`);
+  try {
+    const r = await fetch('/api/models/switch', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model: id})
+    });
+    const data = await r.json();
+    if (!r.ok || !data.ok) throw new Error(data.error || '切换失败');
+    activeModel = data.active_model;
+    applyDefaults(data.defaults);
+    syncUiToActiveModel();
+    document.getElementById('switchMeta').textContent = `最近切换耗时 ${data.switch_s}s`;
+    showBanner(`已切换到 ${data.active_model}（耗时 ${data.switch_s}s，可用内存 ${data.mem_available_mb} MB），已自动填入推荐参数。`, 'ok');
+  } catch (e) {
+    showBanner('切换模型失败：' + e.message, 'err');
+  } finally {
+    busySwitching = false;
+    await refreshAll();
+  }
+}
+
+async function restartNpu() {
+  const btn = document.getElementById('btnRestartNpu');
+  btn.disabled = true;
+  showBanner('正在重启 sdxl-npu.service …');
+  try {
+    const r = await fetch('/proxy/restart', {method: 'POST'});
+    const d = await r.json();
+    if (!r.ok || !d.restarted) throw new Error('重启失败');
+    showBanner(`sdxl-npu.service 已重启完成（${d.restart_s ?? '-'}s）。`, 'ok');
+  } catch (e) {
+    showBanner('重启失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+    await refreshAll();
+  }
+}
+
+function addHistory(item) {
+  historyItems.unshift(item);
+  if (historyItems.length > 12) historyItems.pop();
+  renderHistory();
+}
+function clearHistory() { historyItems = []; renderHistory(); }
+function renderHistory() {
+  const el = document.getElementById('historyStrip');
+  el.innerHTML = historyItems.map((it, idx) => `
+    <div class="hist-item" onclick="showSingleItem(${idx})" title="${it.prompt.replace(/"/g,'&quot;')}">
+      <img src="${it.url}" />
+      <div class="cap">${(it.model || '').startsWith('dmd2_') ? 'DMD2' : 'v10'} · ${it.width}×${it.height}</div>
+    </div>
+  `).join('');
+}
+function showSingleItem(idx) {
+  const it = historyItems[idx];
+  if (!it) return;
+  currentPreviewUrl = it.url;
+  document.getElementById('previewBox').innerHTML = `<img src="${it.url}" alt="generated" />`;
+  const cur = getActiveModelMeta();
+  document.getElementById('btnToI2i').style.display = (cur && !cur.supports_img2img) ? 'none' : '';
+  const dl = document.getElementById('btnDownload');
+  dl.style.display = '';
+  dl.href = it.url;
+  dl.download = `${it.model}_${it.width}x${it.height}_seed${it.seed}.${it.fmt}`;
+  document.getElementById('previewBadges').innerHTML =
+    `<span class="chip">模型: ${it.model}</span>` +
+    `<span class="chip">尺寸: ${it.width}×${it.height}</span>` +
+    `<span class="chip">CLIP: ${it.clip_s}s</span>` +
+    `<span class="chip">NPU: ${it.npu_s}s</span>` +
+    `<span class="chip">总耗时: ${it.timing_s}s</span>` +
+    `<span class="chip">Seed: ${it.seed}</span>`;
+}
+function startTimer() {
+  const t0 = performance.now();
+  const el = document.getElementById('genTimer');
+  el.textContent = '0.0s';
+  clearInterval(timerHandle);
+  timerHandle = setInterval(() => { el.textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's'; }, 100);
+}
+function stopTimer() { clearInterval(timerHandle); }
+
+async function generate() {
+  const btn = document.getElementById('btnGen');
+  btn.disabled = true;
+  hideBanner();
+  const fmt = document.getElementById('fmt').value;
+  const steps = Number(document.getElementById('steps').value);
+  const cfg = Number(document.getElementById('cfg').value);
+  const scheduler = document.getElementById('scheduler').value;
+  const negative_prompt = document.getElementById('negPrompt').value;
+  const curMeta = getActiveModelMeta();
+  const canI2i = !curMeta || !!curMeta.supports_img2img;
+  const aspect_ratio = document.getElementById('aspectRatio').value;
+  const seedRaw = document.getElementById('seed').value.trim();
+
+  startTimer();
+  try {
+    if (mode === 'single' || mode === 'i2i') {
+      const prompt = document.getElementById('prompt').value.trim();
+      if (!prompt) throw new Error('请输入 Prompt');
+      const body = {prompt, negative_prompt, steps, cfg, scheduler, output_format: fmt};
+      if (canI2i && aspect_ratio) body.aspect_ratio = aspect_ratio;
+      if (seedRaw !== '') body.seed = Number(seedRaw);
+      if (mode === 'i2i') {
+        if (!hasSourceImage) throw new Error('请先上传底图或点击「用当前预览图作为底图」');
+        body.image = srcCanvas.toDataURL('image/png');
+        body.denoise_strength = Number(document.getElementById('denoiseStrength').value);
+        if (document.getElementById('useMask').checked) {
+          body.mask = maskCanvas.toDataURL('image/png');
+        }
+      }
+      const r = await fetch('/v1/images/generations', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error((d.error && d.error.message) || '生成失败');
+      const url = `data:image/${fmt};base64,${d.data[0].b64_json}`;
+      addHistory({
+        url, prompt, model: d.model, seed: d.seed, fmt,
+        width: d.width || 1024, height: d.height || 1024,
+        clip_s: d.clip_s, npu_s: d.npu_s, timing_s: d.timing_s
+      });
+      showSingleItem(0);
+    } else {
+      const prompts = document.getElementById('batchPrompts').value.split('\n').map(s => s.trim()).filter(Boolean);
+      if (!prompts.length) throw new Error('请至少输入一行 Prompt');
+      const batchBody = {prompts, negative_prompt, steps, cfg, scheduler, output_format: fmt};
+      if (canI2i && aspect_ratio) batchBody.aspect_ratio = aspect_ratio;
+      const r = await fetch('/v1/images/batch', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(batchBody)
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error((d.error && d.error.message) || '批量生成失败');
+      document.getElementById('btnDownload').style.display = 'none';
+      document.getElementById('btnToI2i').style.display = 'none';
+      const cells = [];
+      for (const it of d.data) {
+        const url = `data:image/${it.output_format};base64,${it.b64_json}`;
+        addHistory({
+          url, prompt: it.prompt, model: it.model, seed: it.seed, fmt: it.output_format,
+          width: it.width || 1024, height: it.height || 1024,
+          clip_s: it.clip_s, npu_s: it.npu_s, timing_s: it.timing_s
+        });
+        cells.push({url, width: it.width || 1024, height: it.height || 1024, clip_s: it.clip_s, npu_s: it.npu_s, seed: it.seed, prompt: it.prompt});
+      }
+      const box = document.getElementById('previewBox');
+      box.innerHTML = '';
+      const grid = document.createElement('div');
+      grid.className = 'batch-grid';
+      cells.forEach(c => {
+        const div = document.createElement('div');
+        div.className = 'batch-item';
+        div.onclick = () => {
+          const idx = historyItems.findIndex(x => x.seed === c.seed && x.prompt === c.prompt);
+          if (idx >= 0) showSingleItem(idx);
+        };
+        div.innerHTML = `<img src="${c.url}" /><div class="meta">${c.width}×${c.height} · CLIP ${c.clip_s}s · NPU ${c.npu_s}s</div>`;
+        grid.appendChild(div);
+      });
+      box.appendChild(grid);
+      document.getElementById('previewBadges').innerHTML =
+        `<span class="chip">模型: ${d.model}</span>` +
+        `<span class="chip">数量: ${d.count} 张</span>` +
+        `<span class="chip">总耗时: ${d.total_s}s</span>` +
+        `<span class="chip">持续吞吐: ${d.avg_s_per_image}s/张</span>`;
+    }
+    await fetchStatus();
+  } catch (e) {
+    showBanner('生成失败：' + e.message, 'err');
+  } finally {
+    stopTimer();
+    btn.disabled = false;
+  }
+}
+
+async function refreshAll() { await Promise.all([fetchStatus(), fetchModels()]); }
+function setupAutoRefresh() {
+  clearInterval(refreshHandle);
+  refreshHandle = setInterval(() => {
+    if (document.getElementById('autoRefresh').checked && !busySwitching) fetchStatus();
+  }, 5000);
+}
+refreshAll();
+setupAutoRefresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=SDXL 24h Continuous Feed Generation Studio (:18090)
+After=network.target eth0-dhcp.service sdxl-proxy.service
+Wants=sdxl-proxy.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/sdxl_feed
+ExecStart=/usr/bin/python3 /data/sdxl_feed/feed_server.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

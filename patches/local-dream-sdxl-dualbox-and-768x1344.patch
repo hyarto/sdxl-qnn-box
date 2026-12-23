@@ -1,0 +1,688 @@
+diff --git a/app/src/main/cpp/3rdparty/tokenizers-cpp b/app/src/main/cpp/3rdparty/tokenizers-cpp
+--- a/app/src/main/cpp/3rdparty/tokenizers-cpp
++++ b/app/src/main/cpp/3rdparty/tokenizers-cpp
+@@ -1 +1 @@
+-Subproject commit 1dbea2476a5bd36a1c4bd53485cca7d05668ff06
++Subproject commit 1dbea2476a5bd36a1c4bd53485cca7d05668ff06-dirty
+diff --git a/app/src/main/cpp/CMakeLists.txt b/app/src/main/cpp/CMakeLists.txt
+index 59bbebd..7aca3bb 100755
+--- a/app/src/main/cpp/CMakeLists.txt
++++ b/app/src/main/cpp/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ cmake_minimum_required(VERSION 3.18)
+-project(libstable_diffusion_core.so C CXX)
++project(stable_diffusion_core C CXX)
+ 
+ set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+@@ -25,14 +25,14 @@ file(COPY "${QNN_SDK_ROOT}/LICENSE.pdf" "${QNN_SDK_ROOT}/NOTICE.txt"
+     "${QNN_SDK_ROOT}/QNN_NOTICE.txt"
+     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/qnn-notices")
+ foreach(lib QnnHtp QnnSystem)
+-    file(COPY "${QNN_SDK_ROOT}/lib/aarch64-android/lib${lib}.so"
+-        DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/qnnlibs")
++    # file(COPY "${QNN_SDK_ROOT}/lib/aarch64-android/lib${lib}.so"
++        # DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/qnnlibs")
+ endforeach()
+ foreach(arch 68 69 73 75 79 81 85)
+-    file(COPY "${QNN_SDK_ROOT}/lib/aarch64-android/libQnnHtpV${arch}Stub.so"
+-        "${QNN_SDK_ROOT}/lib/hexagon-v${arch}/unsigned/libQnnHtpV${arch}.so"
+-        "${QNN_SDK_ROOT}/lib/hexagon-v${arch}/unsigned/libQnnHtpV${arch}Skel.so"
+-        DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/qnnlibs")
++    # file(COPY "${QNN_SDK_ROOT}/lib/aarch64-android/libQnnHtpV${arch}Stub.so"
++        # "${QNN_SDK_ROOT}/lib/hexagon-v${arch}/unsigned/libQnnHtpV${arch}.so"
++        # "${QNN_SDK_ROOT}/lib/hexagon-v${arch}/unsigned/libQnnHtpV${arch}Skel.so"
++        # DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/qnnlibs")
+ endforeach()
+ 
+ if(WIN32)
+@@ -43,8 +43,8 @@ else()
+     set(HOST_TAG "linux-x86_64")
+ endif()
+ 
+-set(OUTPUT_SUFFIX ${CMAKE_ANDROID_ARCH_ABI})
+-set(PLATFORM_LIBS log android dl m c GLESv2 EGL)
++set(OUTPUT_SUFFIX linux-aarch64)
++set(PLATFORM_LIBS pthread dl m)
+ set(ANDROID_TOOLCHAIN_ROOT ${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/${HOST_TAG} CACHE PATH "Android NDK root path")
+ 
+ add_compile_options(
+@@ -75,14 +75,14 @@ set(MNN_ROOT_DIR 3rdparty/MNN)
+ set(MNN_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+ set(MNN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+ set(MNN_LOW_MEMORY ON CACHE BOOL "" FORCE)
+-set(MNN_BUILD_FOR_ANDROID ON CACHE BOOL "" FORCE)
+-set(MNN_BUILD_FOR_ANDROID_COMMAND ON CACHE BOOL "" FORCE)
++set(MNN_BUILD_FOR_ANDROID OFF CACHE BOOL "" FORCE)
++set(MNN_BUILD_FOR_ANDROID_COMMAND OFF CACHE BOOL "" FORCE)
+ set(MNN_USE_LOGCAT OFF CACHE BOOL "" FORCE)
+-set(MNN_OPENCL ON CACHE BOOL "" FORCE)
++set(MNN_OPENCL OFF CACHE BOOL "" FORCE)
+ set(MNN_SUPPORT_TRANSFORMER_FUSE ON CACHE BOOL "" FORCE)
+ add_subdirectory(3rdparty/MNN)
+ 
+-set(XTENSOR_USE_XSIMD ON)
++set(XTENSOR_USE_XSIMD OFF)
+ 
+ set(PACKAGE_INCLUDES
+     ${MNN_ROOT_DIR}/include
+@@ -162,7 +162,6 @@ set_target_properties(${PROJECT_NAME}
+ 
+ target_compile_definitions(${PROJECT_NAME}
+     PRIVATE
+-    XTENSOR_USE_XSIMD
+ )
+ 
+ # link
+diff --git a/app/src/main/cpp/src/Pipeline.hpp b/app/src/main/cpp/src/Pipeline.hpp
+index dbd1717..6619fad 100644
+--- a/app/src/main/cpp/src/Pipeline.hpp
++++ b/app/src/main/cpp/src/Pipeline.hpp
+@@ -47,6 +47,26 @@ struct ReferenceImage {
+   int height = 0;
+ };
+ 
++// CLIP outputs for the [negative, positive] batch. `hidden` is what the UNet
++// consumes as encoder_hidden_states; `pooled` and `time_ids` only exist for
++// SDXL.
++struct Conditioning {
++  std::vector<float> hidden;    // [2, seq_len, hidden_dim]
++  std::vector<float> pooled;    // [2, pooled_dim]
++  std::vector<float> time_ids;  // [2, 6]
++  int hidden_dim = 0;
++  int pooled_dim = 0;
++  int negative_chunks = 1, positive_chunks = 1;
++  int seq_len = 77;  // 77 for CLIP (SD/SDXL), 512 for Qwen/T5 (Anima)
++
++  float *negHidden() { return hidden.data(); }
++  float *posHidden() { return hidden.data() + (size_t)seq_len * hidden_dim; }
++  float *negPooled() { return pooled.empty() ? nullptr : pooled.data(); }
++  float *posPooled() {
++    return pooled.empty() ? nullptr : pooled.data() + pooled_dim;
++  }
++};
++
+ struct GenerationRequest {
+   std::string prompt;
+   std::string negative_prompt;
+@@ -102,31 +122,15 @@ struct GenerationRequest {
+   // UNet tile edge in pixel space = the model's native generation size
+   // (client-provided for sd15npu, forced to 1024 for SDXL).
+   int ultrafix_tile = 512;
++
++  // Optional precomputed CLIP conditioning (split CLIP + NPU mode).
++  bool has_precomputed_cond = false;
++  Conditioning precomputed_cond;
+ };
+ 
+ // step / total_steps / optional base64 preview image.
+ using ProgressCallback = std::function<void(int, int, const std::string &)>;
+ 
+-// CLIP outputs for the [negative, positive] batch. `hidden` is what the UNet
+-// consumes as encoder_hidden_states; `pooled` and `time_ids` only exist for
+-// SDXL.
+-struct Conditioning {
+-  std::vector<float> hidden;    // [2, seq_len, hidden_dim]
+-  std::vector<float> pooled;    // [2, pooled_dim]
+-  std::vector<float> time_ids;  // [2, 6]
+-  int hidden_dim = 0;
+-  int pooled_dim = 0;
+-  int negative_chunks = 1, positive_chunks = 1;
+-  int seq_len = 77;  // 77 for CLIP (SD/SDXL), 512 for Qwen/T5 (Anima)
+-
+-  float *negHidden() { return hidden.data(); }
+-  float *posHidden() { return hidden.data() + (size_t)seq_len * hidden_dim; }
+-  float *negPooled() { return pooled.empty() ? nullptr : pooled.data(); }
+-  float *posPooled() {
+-    return pooled.empty() ? nullptr : pooled.data() + pooled_dim;
+-  }
+-};
+-
+ inline std::unique_ptr<Scheduler> createScheduler(
+     const std::string &scheduler_type, const char *timestep_spacing) {
+   if (scheduler_type == "euler_a" || scheduler_type == "eulera" ||
+@@ -246,6 +250,10 @@ class Pipeline {
+   virtual GenerationResult generate(GenerationRequest &req,
+                                     const ProgressCallback &progress_callback);
+ 
++  Conditioning encodePromptsPublic(const GenerationRequest &req) {
++    return encodePrompts(req);
++  }
++
+  protected:
+   // --- stage hooks -------------------------------------------------------
+   // Runs CLIP for the sides that missed the prompt cache, writing into the
+@@ -402,13 +410,32 @@ class Pipeline {
+ 
+ inline Conditioning Pipeline::encodePrompts(const GenerationRequest &req) {
+   const int batch_size = 2;
++  if (req.has_precomputed_cond) {
++    Conditioning cond = req.precomputed_cond;
++    if (sdxl_) {
++      cond.time_ids.assign((size_t)batch_size * 6, 0.0f);
++      for (int b = 0; b < batch_size; b++) {
++        cond.time_ids[b * 6 + 0] = (float)req.height;  // original_size h
++        cond.time_ids[b * 6 + 1] = (float)req.width;   // original_size w
++        cond.time_ids[b * 6 + 2] = 0.0f;               // crop_top
++        cond.time_ids[b * 6 + 3] = 0.0f;               // crop_left
++        cond.time_ids[b * 6 + 4] = (float)req.height;  // target_size h
++        cond.time_ids[b * 6 + 5] = (float)req.width;   // target_size w
++      }
++    }
++    return cond;
++  }
++
++  const bool skip_neg = (sdxl_ && std::fabs(req.cfg - 1.0f) < 1e-5f);
++  const std::string eff_neg = skip_neg ? std::string() : req.negative_prompt;
++
+   Conditioning cond;
+   cond.hidden_dim = textHiddenDim();
+   cond.pooled_dim = textPooledDim();
+-  cond.seq_len = text_encoder_.contextLength(req.prompt, req.negative_prompt);
++  cond.seq_len = text_encoder_.contextLength(req.prompt, eff_neg);
+   cond.hidden.assign((size_t)batch_size * cond.seq_len * cond.hidden_dim, 0.0f);
+   if (sdxl_) {
+-    cond.negative_chunks = std::min(cond.seq_len / 77, std::max(1, (text_encoder_.tokenizeInfo(req.negative_prompt).count + 72) / 75));
++    cond.negative_chunks = skip_neg ? 1 : std::min(cond.seq_len / 77, std::max(1, (text_encoder_.tokenizeInfo(eff_neg).count + 72) / 75));
+     cond.positive_chunks = std::min(cond.seq_len / 77, std::max(1, (text_encoder_.tokenizeInfo(req.prompt).count + 72) / 75));
+     cond.pooled.assign((size_t)batch_size * cond.pooled_dim, 0.0f);
+     cond.time_ids.assign((size_t)batch_size * 6, 0.0f);
+@@ -430,8 +457,8 @@ inline Conditioning Pipeline::encodePrompts(const GenerationRequest &req) {
+   std::string cache_dir =
+       promptCacheSupported() ? ensureCacheDir(model_dir_) : std::string();
+   bool neg_cache_eligible =
+-      !cache_dir.empty() &&
+-      !text_encoder_.promptHasEmbedding(req.negative_prompt);
++      !skip_neg && !cache_dir.empty() &&
++      !text_encoder_.promptHasEmbedding(eff_neg);
+   bool pos_cache_eligible =
+       !cache_dir.empty() && !text_encoder_.promptHasEmbedding(req.prompt);
+ 
+@@ -443,7 +470,7 @@ inline Conditioning Pipeline::encodePrompts(const GenerationRequest &req) {
+ 
+   bool neg_hit =
+       neg_cache_eligible &&
+-      prompt_cache::load(cache_dir, req.negative_prompt, cache_mode,
++      prompt_cache::load(cache_dir, eff_neg, cache_mode,
+                          cond.seq_len, cond.hidden_dim, cond.pooled_dim,
+                          cond.negHidden(), cond.negPooled());
+   bool pos_hit =
+@@ -455,23 +482,24 @@ inline Conditioning Pipeline::encodePrompts(const GenerationRequest &req) {
+   if (neg_hit) QNN_INFO("Prompt cache hit (negative)");
+   if (pos_hit) QNN_INFO("Prompt cache hit (positive)");
+ 
+-  if (neg_hit && pos_hit) {
+-    QNN_INFO("CLIP cache hit (both sides), skipping CLIP inference");
++  if ((skip_neg || neg_hit) && pos_hit) {
++    QNN_INFO("CLIP cache hit, skipping CLIP inference (skip_neg=%d)", skip_neg ? 1 : 0);
+     return cond;
+   }
+ 
+   ProcessedPromptPair processed = text_encoder_.processPromptPair(
+-      req.prompt, req.negative_prompt, cond.seq_len);
++      req.prompt, eff_neg, cond.seq_len);
+ 
+   auto parsed_input_text = text_encoder_.decode(processed.ids);
+   QNN_INFO("Parsed Input Text: %s", parsed_input_text.c_str());
+ 
+-  encodeText(processed, !neg_hit, !pos_hit, cond);
++  const bool need_neg = !skip_neg && !neg_hit;
++  encodeText(processed, need_neg, !pos_hit, cond);
+ 
+   // Persist freshly-computed CLIP outputs (per side). Sides that used a
+   // TI embedding stay out of disk cache.
+-  if (!neg_hit && neg_cache_eligible) {
+-    prompt_cache::save(cache_dir, req.negative_prompt, cache_mode, cond.seq_len,
++  if (need_neg && neg_cache_eligible) {
++    prompt_cache::save(cache_dir, eff_neg, cache_mode, cond.seq_len,
+                        cond.hidden_dim, cond.pooled_dim, cond.negHidden(),
+                        cond.negPooled());
+   }
+@@ -914,7 +942,7 @@ inline std::string Pipeline::renderPreview(const GenerationRequest &req,
+ 
+ inline GenerationResult Pipeline::generate(
+     GenerationRequest &req, const ProgressCallback &progress_callback) {
+-  if (req.prompt.empty()) throw std::invalid_argument("Prompt empty");
++  if (req.prompt.empty() && !req.has_precomputed_cond) throw std::invalid_argument("Prompt empty");
+   if (safety_interpreter_ && !safety_session_)
+     throw std::runtime_error("SafetyChecker missing");
+   if (req.img2img && !supportsImg2Img())
+@@ -1115,24 +1143,25 @@ inline GenerationResult Pipeline::generate(
+         runUnetStep(req, latents_in_vec.data(), current_ts, skip_uncond, cond,
+                     unet_out_latents.data());
+ 
++        noise_pred = xt::xarray<float>::from_shape(
++            {1u, (size_t)latent_ch, (size_t)sample_height, (size_t)sample_width});
++        float *np_dst = noise_pred.data();
+         if (skip_uncond) {
+-          // cfg = 1 path: only the cond half of unet_out_latents was filled.
+-          std::vector<float> cond_only(
+-              unet_out_latents.begin() + single_latent_size,
+-              unet_out_latents.end());
+-          noise_pred = xt::adapt(cond_only, shape);
++          std::copy_n(unet_out_latents.data() + single_latent_size,
++                      single_latent_size, np_dst);
+         } else {
+-          xt::xarray<float> noise_pred_batch =
+-              xt::adapt(unet_out_latents, shape_batch2);
+-          xt::xarray<float> uncond = xt::view(noise_pred_batch, 0);
+-          xt::xarray<float> txt = xt::view(noise_pred_batch, 1);
+-          noise_pred = xt::eval(uncond + req.cfg * (txt - uncond));
++          const float *u_ptr = unet_out_latents.data();
++          const float *t_ptr = unet_out_latents.data() + single_latent_size;
++          const float cfg_val = req.cfg;
++          for (int k = 0; k < single_latent_size; ++k) {
++            np_dst[k] = u_ptr[k] + cfg_val * (t_ptr[k] - u_ptr[k]);
++          }
+         }
+       }
+ 
+       auto step_dur = elapsedMs(step_start_time);
+       if (i == start_step) first_step_time_ms = (int)step_dur;
+-      std::cout << "UNET step " << i << " dur: " << step_dur << "ms\n";
++      QNN_INFO("[DBG] UNET step %d done in %dms, calling scheduler->step", i, (int)step_dur);
+ 
+       // Ultrafix noise injection (PixelRush Eq. 4): slerp a small fresh
+       // Gaussian component into the predicted noise. The deterministic
+@@ -1186,6 +1215,7 @@ inline GenerationResult Pipeline::generate(
+       }
+ 
+       latents = scheduler->step(noise_pred, timesteps(i), latents).prev_sample;
++      QNN_INFO("[DBG] scheduler->step %d done", i);
+ 
+       // Ultrafix low-frequency skip residual: pull only the LOW-frequency
+       // band of the latent back toward the inversion trajectory, leaving
+diff --git a/app/src/main/cpp/src/PipelineSdxl.hpp b/app/src/main/cpp/src/PipelineSdxl.hpp
+index 3ffe063..2efddc5 100644
+--- a/app/src/main/cpp/src/PipelineSdxl.hpp
++++ b/app/src/main/cpp/src/PipelineSdxl.hpp
+@@ -4,6 +4,7 @@
+ #include <MNN/Interpreter.hpp>
+ #include <cstdint>
+ #include <cstdlib>
++#include <cstring>
+ #include <memory>
+ #include <stdexcept>
+ #include <string>
+@@ -28,11 +29,27 @@ class PipelineSdxl : public PipelineQnn {
+         unet_path_(std::move(unet_path)),
+         vae_decoder_path_(std::move(vae_decoder_path)),
+         vae_encoder_path_(std::move(vae_encoder_path)),
+-        lowram_(lowram) {}
++        lowram_(lowram),
++        clip_only_(readEnvFlag("LOCALDREAM_SDXL_CLIP_ONLY")),
++        no_clip_(readEnvFlag("LOCALDREAM_SDXL_NO_CLIP")) {}
+ 
+   ~PipelineSdxl() override { releaseClips(); }
+ 
+   bool initialize() override {
++    if (clip_only_) {
++      QNN_INFO(
++          "[split] SDXL CLIP-ONLY mode: loading only CPU MNN CLIP1/CLIP2, "
++          "skipping QNN UNET/VAE");
++      try {
++        loadClipsIfNeeded();
++      } catch (const std::exception &e) {
++        QNN_ERROR("%s", e.what());
++        return false;
++      }
++      QNN_INFO("Persistent SDXL MNN CLIP1/CLIP2 sessions created (CPU-only).");
++      return true;
++    }
++
+     if (lowram_) {
+       QNN_INFO(
+           "[lowram] SDXL low-RAM mode: skipping pre-load of CLIP/UNET/VAE "
+@@ -40,13 +57,19 @@ class PipelineSdxl : public PipelineQnn {
+       return true;
+     }
+ 
+-    try {
+-      loadClipsIfNeeded();
+-    } catch (const std::exception &e) {
+-      QNN_ERROR("%s", e.what());
+-      return false;
++    if (!no_clip_) {
++      try {
++        loadClipsIfNeeded();
++      } catch (const std::exception &e) {
++        QNN_ERROR("%s", e.what());
++        return false;
++      }
++      QNN_INFO("Persistent SDXL MNN CLIP1/CLIP2 sessions created.");
++    } else {
++      QNN_INFO(
++          "[split] SDXL NO-CLIP mode: skipping MNN CLIP1/CLIP2; keeping "
++          "UNET/VAE resident");
+     }
+-    QNN_INFO("Persistent SDXL MNN CLIP1/CLIP2 sessions created.");
+ 
+     unet_ = qnn_runtime::createModel(unet_path_, "unet");
+     if (!unet_) {
+@@ -138,11 +161,19 @@ class PipelineSdxl : public PipelineQnn {
+   bool previewSupported() const override { return !lowram_; }
+   // Normal SDXL generation is exactly 1024 so tiling never triggers there;
+   // only ultrafix inputs exceed the fixed graph size.
+-  bool vaeTilingSupported() const override { return true; }
++  bool vaeTilingSupported() const override {
++    const char *ew = std::getenv("LOCALDREAM_SDXL_W");
++    const char *eh = std::getenv("LOCALDREAM_SDXL_H");
++    if ((ew && std::atoi(ew) != 1024) || (eh && std::atoi(eh) != 1024))
++      return false;
++    return true;
++  }
+   int vaeTilePixelSize() const override { return 1024; }
+ 
+   void encodeText(const ProcessedPromptPair &prompts, bool need_negative,
+                   bool need_positive, Conditioning &cond) override {
++    if (no_clip_)
++      throw std::runtime_error("CLIP disabled (LOCALDREAM_SDXL_NO_CLIP=1)");
+     if (lowram_) loadClipsIfNeeded();
+     if (!clip_interpreter_ || !clip2_interpreter_)
+       throw std::runtime_error("SDXL CLIP interpreters not initialized!");
+@@ -190,7 +221,9 @@ class PipelineSdxl : public PipelineQnn {
+   }
+ 
+   void beginDenoise(const GenerationRequest &req) override {
+-    const int tokens = text_encoder_.contextLength(req.prompt, req.negative_prompt);
++    const int tokens = req.has_precomputed_cond
++                           ? req.precomputed_cond.seq_len
++                           : text_encoder_.contextLength(req.prompt, req.negative_prompt);
+     if (unet_ && unet_tokens_ == tokens) return;
+     // The UNet is the spill-fill group head, so release its dependents first.
+     vae_encoder_.reset();
+@@ -330,6 +363,11 @@ class PipelineSdxl : public PipelineQnn {
+         throw std::runtime_error("Failed load SDXL CLIP2 MNN");
+     }
+     MnnSessionOptions opts;  // CLIP always runs on CPU
++    opts.num_threads = 6;
++    if (const char *te = getenv("LOCALDREAM_CLIP_THREADS")) {
++      int t = atoi(te);
++      if (t > 0 && t <= 16) opts.num_threads = t;
++    }
+     if (!clip_session_) {
+       clip_session_ = createMnnSession(clip_interpreter_, opts);
+       if (!clip_session_)
+@@ -432,7 +470,14 @@ class PipelineSdxl : public PipelineQnn {
+   const std::string unet_path_;
+   const std::string vae_decoder_path_;
+   const std::string vae_encoder_path_;
++  static bool readEnvFlag(const char *name) {
++    const char *e = getenv(name);
++    return e && *e && strcmp(e, "0") != 0;
++  }
++
+   const bool lowram_;
++  const bool clip_only_ = false;
++  const bool no_clip_ = false;
+   int unet_tokens_ = 77;
+ 
+   MNN::Interpreter *clip_interpreter_ = nullptr;
+diff --git a/app/src/main/cpp/src/RequestParser.hpp b/app/src/main/cpp/src/RequestParser.hpp
+index 19376ee..52b4dfd 100644
+--- a/app/src/main/cpp/src/RequestParser.hpp
++++ b/app/src/main/cpp/src/RequestParser.hpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cstring>
+ #include <string>
+ #include <vector>
+ #include <xtensor/xadapt.hpp>
+@@ -27,8 +28,9 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
+                                                 bool ultrafix_supported) {
+   GenerationRequest req;
+ 
+-  if (!json.contains("prompt")) throw std::invalid_argument("Missing 'prompt'");
+-  req.prompt = json["prompt"].get<std::string>();
++  if (!json.contains("prompt") && !json.contains("precomputed_cond"))
++    throw std::invalid_argument("Missing 'prompt'");
++  req.prompt = json.value("prompt", "");
+   req.negative_prompt = json.value("negative_prompt", "");
+   req.steps = json.value("steps", 20);
+   req.cfg = json.value("cfg", 7.5f);
+@@ -80,8 +82,10 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
+   // what the client sent so a stale/wrong size can't reach the QNN graphs.
+   // (Anima has no ultrafix path, so the !ultrafix guard is moot there.)
+   if ((sdxl || anima) && !req.ultrafix) {
+-    req.width = 1024;
+-    req.height = 1024;
++    const char *env_w = std::getenv("LOCALDREAM_SDXL_W");
++    const char *env_h = std::getenv("LOCALDREAM_SDXL_H");
++    req.width = (sdxl && env_w) ? std::atoi(env_w) : 1024;
++    req.height = (sdxl && env_h) ? std::atoi(env_h) : 1024;
+   }
+   req.denoise_strength = json.value("denoise_strength", 0.6f);
+ 
+@@ -330,6 +334,58 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
+     }
+   }
+ 
++  if (json.contains("precomputed_cond") && json["precomputed_cond"].is_object()) {
++    const auto &pc = json["precomputed_cond"];
++    const int seq_len = pc.at("seq_len").get<int>();
++    const int hidden_dim = pc.at("hidden_dim").get<int>();
++    const int pooled_dim = pc.value("pooled_dim", 0);
++    const int negative_chunks = pc.value("negative_chunks", 1);
++    const int positive_chunks = pc.value("positive_chunks", 1);
++    const bool skip_negative = pc.value("skip_negative", false);
++    if (seq_len <= 0 || hidden_dim <= 0 || pooled_dim < 0)
++      throw std::invalid_argument("Invalid precomputed_cond dimensions");
++
++    const size_t single_hidden = (size_t)seq_len * (size_t)hidden_dim;
++    const size_t expected_hidden_bytes =
++        (skip_negative ? single_hidden : 2 * single_hidden) * sizeof(float);
++    const std::string hidden_bytes =
++        base64_decode(pc.at("hidden_b64").get<std::string>());
++    if (hidden_bytes.size() != expected_hidden_bytes)
++      throw std::invalid_argument("precomputed_cond hidden_b64 size mismatch");
++
++    Conditioning cond;
++    cond.seq_len = seq_len;
++    cond.hidden_dim = hidden_dim;
++    cond.pooled_dim = pooled_dim;
++    cond.negative_chunks = negative_chunks;
++    cond.positive_chunks = positive_chunks;
++    cond.hidden.assign(2 * single_hidden, 0.0f);
++    if (skip_negative) {
++      std::memcpy(cond.posHidden(), hidden_bytes.data(), expected_hidden_bytes);
++    } else {
++      std::memcpy(cond.hidden.data(), hidden_bytes.data(), expected_hidden_bytes);
++    }
++
++    if (pooled_dim > 0) {
++      const size_t expected_pooled_bytes =
++          (skip_negative ? (size_t)pooled_dim : 2 * (size_t)pooled_dim) *
++          sizeof(float);
++      const std::string pooled_bytes =
++          base64_decode(pc.at("pooled_b64").get<std::string>());
++      if (pooled_bytes.size() != expected_pooled_bytes)
++        throw std::invalid_argument("precomputed_cond pooled_b64 size mismatch");
++      cond.pooled.assign(2 * (size_t)pooled_dim, 0.0f);
++      if (skip_negative) {
++        std::memcpy(cond.posPooled(), pooled_bytes.data(), expected_pooled_bytes);
++      } else {
++        std::memcpy(cond.pooled.data(), pooled_bytes.data(), expected_pooled_bytes);
++      }
++    }
++
++    req.precomputed_cond = std::move(cond);
++    req.has_precomputed_cond = true;
++  }
++
+   return req;
+ }
+ 
+diff --git a/app/src/main/cpp/src/main.cpp b/app/src/main/cpp/src/main.cpp
+index fcb48cb..3cc456b 100644
+--- a/app/src/main/cpp/src/main.cpp
++++ b/app/src/main/cpp/src/main.cpp
+@@ -1,5 +1,7 @@
+ #include <algorithm>
+ #include <chrono>
++#include <cmath>
++#include <cstring>
+ #include <filesystem>
+ #include <fstream>
+ #include <iostream>
+@@ -434,19 +436,29 @@ static std::unique_ptr<Pipeline> createPipeline(const ServerOptions &opts,
+   std::string vae_encoder_path =
+       opts.no_img2img ? "" : (dir / ("vae_encoder" + ext)).string();
+ 
++  auto env_flag = [](const char *name) {
++    const char *e = std::getenv(name);
++    return e && *e && std::strcmp(e, "0") != 0;
++  };
++  const bool sdxl_clip_only = sdxl && env_flag("LOCALDREAM_SDXL_CLIP_ONLY");
++  const bool sdxl_no_clip = sdxl && env_flag("LOCALDREAM_SDXL_NO_CLIP");
+   std::vector<std::string> required = {
+       (dir / "tokenizer.json").string(),
+-      clip_path,
+-      unet_path,
+-      vae_decoder_path,
+-      (dir / "pos_emb.bin").string(),
+-      (dir / "token_emb.bin").string(),
+   };
+-  if (!vae_encoder_path.empty()) required.push_back(vae_encoder_path);
+-  if (sdxl) {
+-    required.push_back(clip2_path);
+-    required.push_back((dir / "pos_emb_2.bin").string());
+-    required.push_back((dir / "token_emb_2.bin").string());
++  if (!sdxl_no_clip) {
++    required.push_back(clip_path);
++    required.push_back((dir / "pos_emb.bin").string());
++    required.push_back((dir / "token_emb.bin").string());
++    if (sdxl) {
++      required.push_back(clip2_path);
++      required.push_back((dir / "pos_emb_2.bin").string());
++      required.push_back((dir / "token_emb_2.bin").string());
++    }
++  }
++  if (!sdxl_clip_only) {
++    required.push_back(unet_path);
++    required.push_back(vae_decoder_path);
++    if (!vae_encoder_path.empty()) required.push_back(vae_encoder_path);
+   }
+   for (const auto &p : required) {
+     if (!std::filesystem::exists(p)) showHelpAndExit("File not found: " + p);
+@@ -492,6 +504,74 @@ static std::string encodeResultImage(const GenerationResult &result,
+ 
+ // Serializes accelerator work. Besides sharing pipeline state, DiT generation
+ // and QNN upscaling must not compete for HTP memory in the same process.
++static std::mutex g_clip_mutex;
++
++static void registerEncodePromptEndpoint(httplib::Server &svr,
++                                         Pipeline *pipeline) {
++  svr.Post("/encode_prompt", [pipeline](const httplib::Request &request,
++                                        httplib::Response &res) {
++    try {
++      auto json = nlohmann::json::parse(request.body);
++      if (!json.contains("prompt"))
++        throw std::invalid_argument("Missing 'prompt'");
++      GenerationRequest req;
++      req.prompt = json["prompt"].get<std::string>();
++      req.negative_prompt = json.value("negative_prompt", "");
++      req.cfg = json.value("cfg", 1.0f);
++      req.width = json.value("width", 1024);
++      req.height = json.value("height", 1024);
++
++      auto t0 = std::chrono::high_resolution_clock::now();
++      Conditioning cond;
++      {
++        std::lock_guard<std::mutex> lock(g_clip_mutex);
++        cond = pipeline->encodePromptsPublic(req);
++      }
++      auto t1 = std::chrono::high_resolution_clock::now();
++      double clip_ms =
++          std::chrono::duration<double, std::milli>(t1 - t0).count();
++
++      const bool skip_negative = (std::fabs(req.cfg - 1.0f) < 1e-5f);
++      const size_t single_hidden_bytes =
++          (size_t)cond.seq_len * (size_t)cond.hidden_dim * sizeof(float);
++      const char *hidden_ptr =
++          skip_negative ? reinterpret_cast<const char *>(cond.posHidden())
++                        : reinterpret_cast<const char *>(cond.hidden.data());
++      const size_t hidden_bytes =
++          skip_negative ? single_hidden_bytes : 2 * single_hidden_bytes;
++
++      const size_t single_pooled_bytes =
++          (size_t)cond.pooled_dim * sizeof(float);
++      const char *pooled_ptr =
++          skip_negative ? reinterpret_cast<const char *>(cond.posPooled())
++                        : reinterpret_cast<const char *>(cond.pooled.data());
++      const size_t pooled_bytes =
++          skip_negative ? single_pooled_bytes : 2 * single_pooled_bytes;
++
++      nlohmann::json out = {
++          {"seq_len", cond.seq_len},
++          {"hidden_dim", cond.hidden_dim},
++          {"pooled_dim", cond.pooled_dim},
++          {"negative_chunks", cond.negative_chunks},
++          {"positive_chunks", cond.positive_chunks},
++          {"skip_negative", skip_negative},
++          {"hidden_b64", base64_encode(std::string(hidden_ptr, hidden_bytes))},
++          {"pooled_b64",
++           cond.pooled_dim > 0
++               ? base64_encode(std::string(pooled_ptr, pooled_bytes))
++               : ""},
++          {"clip_ms", clip_ms},
++      };
++      res.status = 200;
++      res.set_content(out.dump(), "application/json");
++    } catch (const std::exception &e) {
++      res.status = 400;
++      nlohmann::json err = {{"error", e.what()}};
++      res.set_content(err.dump(), "application/json");
++    }
++  });
++}
++
+ static std::mutex g_generation_mutex;
+ 
+ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
+@@ -855,13 +935,19 @@ int main(int argc, char **argv) {
+     // The embedding tables and textual inversions belong to the CLIP encoders
+     // the core runs itself; a DiT package ships neither, and its text encoder
+     // lives inside the engine.
+-    if (!opts.isDit()) text_encoder->loadEmbeddingTables(opts.model_dir);
++    auto env_flag_main = [](const char *name) {
++      const char *e = std::getenv(name);
++      return e && *e && std::strcmp(e, "0") != 0;
++    };
++    const bool sdxl_clip_only_main = opts.isSdxl() && env_flag_main("LOCALDREAM_SDXL_CLIP_ONLY");
++    const bool sdxl_no_clip_main = opts.isSdxl() && env_flag_main("LOCALDREAM_SDXL_NO_CLIP");
++    if (!opts.isDit() && !sdxl_no_clip_main) text_encoder->loadEmbeddingTables(opts.model_dir);
+ 
+     // Textual-inversion embeddings live two levels above the model dir.
+     std::filesystem::path embeddingsPath =
+         std::filesystem::path(opts.model_dir).parent_path().parent_path() /
+         "embeddings";
+-    if (opts.isDit()) {
++    if (opts.isDit() || sdxl_no_clip_main) {
+       // no-op: see above
+     } else if (std::filesystem::exists(embeddingsPath)) {
+       try {
+@@ -899,7 +985,7 @@ int main(int argc, char **argv) {
+                                  opts.nsfw_threshold);
+     }
+ 
+-    if (!opts.isMnn() && (!opts.isDit() || !opts.qnn_lib_dir.empty())) {
++    if (!opts.isMnn() && !sdxl_clip_only_main && (!opts.isDit() || !opts.qnn_lib_dir.empty())) {
+       const std::string &qnn_lib_dir =
+           opts.qnn_lib_dir.empty() ? opts.lib_dir : opts.qnn_lib_dir;
+       if (qnn_lib_dir.empty()) showHelpAndExit("Missing QNN library directory");
+@@ -928,8 +1014,11 @@ int main(int argc, char **argv) {
+     res.status = 200;
+   });
+ 
+-  if (pipeline) registerGenerateEndpoint(svr, pipeline.get());
+-  registerUpscaleEndpoint(svr);
++  const bool sdxl_clip_only_srv = opts.isSdxl() && std::getenv("LOCALDREAM_SDXL_CLIP_ONLY") && std::strcmp(std::getenv("LOCALDREAM_SDXL_CLIP_ONLY"), "0") != 0;
++  const bool sdxl_no_clip_srv = opts.isSdxl() && std::getenv("LOCALDREAM_SDXL_NO_CLIP") && std::strcmp(std::getenv("LOCALDREAM_SDXL_NO_CLIP"), "0") != 0;
++  if (pipeline && !sdxl_clip_only_srv) registerGenerateEndpoint(svr, pipeline.get());
++  if (pipeline && opts.isSdxl() && !sdxl_no_clip_srv) registerEncodePromptEndpoint(svr, pipeline.get());
++  if (!sdxl_clip_only_srv) registerUpscaleEndpoint(svr);
+   if (text_encoder) registerTokenizeEndpoint(svr, text_encoder.get());
+ 
+   std::cout << "Server listening on " << opts.listen_address << ":" << opts.port

@@ -1,0 +1,16 @@
+[Unit]
+Description=SDXL Offloaded WebP95 Compressor & HF WebDataset Archiver (:18095)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/sdxl_archiver
+ExecStart=/usr/bin/python3 /data/sdxl_archiver/archiver_server.py
+Restart=always
+RestartSec=5
+Nice=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

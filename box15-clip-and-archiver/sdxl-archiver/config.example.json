@@ -1,0 +1,14 @@
+{
+  "source_url": "http://192.168.124.16:18090",
+  "webp_quality": 95,
+  "poll_interval_s": 3.0,
+  "hf": {
+    "token": "",
+    "repo_id": "your-user/sdxl-feed-archive",
+    "endpoint": "https://huggingface.co",
+    "shard_min_images": 500,
+    "shard_max_mb": 250,
+    "local_staging_max_gb": 15.0,
+    "enabled": true
+  }
+}
