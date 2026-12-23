@@ -9,7 +9,7 @@ Environment="PROXY_HOST=0.0.0.0"
 Environment="PROXY_PORT=18080"
 Environment="BACKEND_URL=http://127.0.0.1:18081"
 Environment="BACKEND_SVC=embeddinggemma2-llama.service"
-Environment="MEM_THRESHOLD_MB=1200"
+Environment="MEM_THRESHOLD_MB=250"
 ExecStart=/usr/bin/python3 /data/local/tmp/embeddinggemma2_proxy.py
 Restart=always
 RestartSec=3

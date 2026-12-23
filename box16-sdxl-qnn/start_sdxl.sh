@@ -19,6 +19,7 @@ fi
 unset LOCALDREAM_SDXL_W
 unset LOCALDREAM_SDXL_H
 unset LOCALDREAM_SDXL_SPILL_FILL_BYTES
+unset LOCALDREAM_SDXL_NO_VAE
 if [ -f "$MODEL_DIR/model_size.env" ]; then
   set -a
   . "$MODEL_DIR/model_size.env"
@@ -33,7 +34,7 @@ fi
 export LD_LIBRARY_PATH=/data/sdxl_qnn/lib
 export ADSP_LIBRARY_PATH="/data/sdxl_qnn/lib;/usr/lib/rfsa/adsp"
 export LOCALDREAM_SDXL_NO_CLIP=1
-echo "[start_sdxl] launching resident NO_CLIP model=$MODEL_ID W=${LOCALDREAM_SDXL_W:-1024} H=${LOCALDREAM_SDXL_H:-1024} SPILL=${LOCALDREAM_SDXL_SPILL_FILL_BYTES:-default} extra='$EXTRA_ARGS'"
+echo "[start_sdxl] launching resident NO_CLIP model=$MODEL_ID W=${LOCALDREAM_SDXL_W:-1024} H=${LOCALDREAM_SDXL_H:-1024} NO_VAE=${LOCALDREAM_SDXL_NO_VAE:-0} SPILL=${LOCALDREAM_SDXL_SPILL_FILL_BYTES:-default} extra='$EXTRA_ARGS'"
 exec /data/sdxl_qnn/bin/stable_diffusion_core \
   --type sdxl \
   --model_dir "$MODEL_DIR" \

@@ -1,0 +1,15 @@
+[Unit]
+Description=SDXL Offloaded W8A16 VAE Decoder Service on Hexagon HTP0 (:18083)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/sdxl_vae
+ExecStart=/data/sdxl_vae/start_sdxl_vae.sh
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

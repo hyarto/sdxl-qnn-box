@@ -26,10 +26,12 @@ LISTEN_PORT = int(os.environ.get("PROXY_PORT", "18080"))
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:18081")
 BACKEND_SVC = os.environ.get("BACKEND_SVC", "sdxl-npu.service")
 CLIP_URL = os.environ.get("CLIP_URL", "http://192.168.124.15:18082")
+VAE_URL = os.environ.get("VAE_URL", "http://192.168.124.15:18083")
 GEMMA_URL = os.environ.get("GEMMA_URL", "http://192.168.124.15:18080")
 MEM_THRESHOLD_MB = int(os.environ.get("MEM_THRESHOLD_MB", "1500"))
 REQ_TIMEOUT_S = int(os.environ.get("REQ_TIMEOUT_S", "300"))
 CLIP_TIMEOUT_S = int(os.environ.get("CLIP_TIMEOUT_S", "60"))
+VAE_TIMEOUT_S = int(os.environ.get("VAE_TIMEOUT_S", "60"))
 
 BASE_DIR = "/data/sdxl_qnn"
 MODELS_DIR = os.path.join(BASE_DIR, "models")
@@ -102,6 +104,7 @@ MODELS = {
 
 clip_lock = threading.Lock()
 npu_lock = threading.Lock()
+vae_lock = threading.Lock()
 state_lock = threading.Lock()
 
 
@@ -169,16 +172,20 @@ state = {
     "resolution": MODELS.get(_INIT_MODEL, MODELS[DEFAULT_MODEL_ID])["resolution"],
     "clip_node": CLIP_URL,
     "npu_node": BACKEND_URL,
+    "vae_node": VAE_URL,
     "requests": 0,
     "succeeded": 0,
     "clip_errors": 0,
+    "vae_errors": 0,
     "restarts": 0,
     "model_switches": 0,
     "total_clip_s": 0.0,
     "total_npu_s": 0.0,
+    "total_vae_s": 0.0,
     "total_gen_s": 0.0,
     "last_clip_s": None,
     "last_npu_s": None,
+    "last_vae_s": None,
     "last_gen_s": None,
     "last_batch_avg_s": None,
     "last_restart_ts": None,
@@ -582,7 +589,40 @@ def call_clip_encode(payload: dict) -> tuple[dict, float]:
     raise RuntimeError(f"CLIP node ({CLIP_URL}) error: {last_err}")
 
 
-def call_backend_generate(payload: dict) -> tuple[bytes, str, int, int]:
+def call_vae_decode(latent_b64: str, width: int, height: int, fmt: str) -> tuple[str, float]:
+    vae_body = json.dumps({
+        "latent_b64": latent_b64,
+        "width": int(width),
+        "height": int(height),
+        "output_format": fmt or "png",
+    }).encode("utf-8")
+    last_err = None
+    for attempt in range(2):
+        t0 = time.time()
+        try:
+            with vae_lock:
+                req = urllib.request.Request(
+                    f"{VAE_URL}/decode_latent",
+                    data=vae_body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=VAE_TIMEOUT_S) as resp:
+                    out = json.loads(resp.read().decode("utf-8"))
+            img_b64 = out.get("image")
+            if not img_b64:
+                raise RuntimeError("VAE node returned no image")
+            return img_b64, time.time() - t0
+        except Exception as e:
+            last_err = e
+            with state_lock:
+                state["vae_errors"] += 1
+            if attempt == 0:
+                time.sleep(0.5)
+    raise RuntimeError(f"VAE node ({VAE_URL}) error: {last_err}")
+
+
+def call_backend_generate(payload: dict) -> tuple[bytes, str | None, str | None, int, int, dict]:
     raw_req = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{BACKEND_URL}/generate",
@@ -594,6 +634,8 @@ def call_backend_generate(payload: dict) -> tuple[bytes, str, int, int]:
         raw = resp.read()
     text = raw.decode("utf-8", errors="replace")
     img_b64 = None
+    latent_b64 = None
+    complete_obj = {}
     err_msg = None
     meta = current_model_meta()
     out_w = int(meta["width"])
@@ -609,21 +651,31 @@ def call_backend_generate(payload: dict) -> tuple[bytes, str, int, int]:
             continue
         if obj.get("type") == "error":
             err_msg = obj.get("message", "unknown backend error")
-        elif obj.get("type") == "complete" or "image" in obj:
+        elif obj.get("type") == "complete" or "image" in obj or "latent_b64" in obj:
+            complete_obj = obj
             img_b64 = obj.get("image") or obj.get("data")
+            latent_b64 = obj.get("latent_b64")
             if obj.get("width"):
                 out_w = int(obj["width"])
             if obj.get("height"):
                 out_h = int(obj["height"])
     if err_msg:
         raise RuntimeError(f"backend generation error: {err_msg}")
-    if not img_b64:
-        raise RuntimeError(f"backend returned no image (len={len(raw)})")
-    return raw, img_b64, out_w, out_h
+    if not img_b64 and not latent_b64:
+        raise RuntimeError(f"backend returned no image or latent (len={len(raw)})")
+    return raw, img_b64, latent_b64, out_w, out_h, complete_obj
 
 
-def run_npu_stage(payload: dict, cond: dict) -> tuple[bytes, str, float, str, int, int]:
+def run_npu_stage(payload: dict, cond: dict) -> tuple[bytes, str, float, float, str, int, int]:
     full_payload = {**payload, "precomputed_cond": cond}
+    raw_sse = b""
+    img_b64 = None
+    latent_b64 = None
+    complete_obj = {}
+    out_w = 0
+    out_h = 0
+    npu_s = 0.0
+    used_model = ""
     with npu_lock:
         ensure_backend_ready()
         used_model = current_model_id()
@@ -631,24 +683,39 @@ def run_npu_stage(payload: dict, cond: dict) -> tuple[bytes, str, float, str, in
         for attempt in range(2):
             t0 = time.time()
             try:
-                raw_sse, img_b64, out_w, out_h = call_backend_generate(full_payload)
-                return raw_sse, img_b64, time.time() - t0, used_model, out_w, out_h
+                raw_sse, img_b64, latent_b64, out_w, out_h, complete_obj = call_backend_generate(full_payload)
+                npu_s = time.time() - t0
+                last_err = None
+                break
             except Exception as e:
                 last_err = str(e)
                 if attempt == 0:
                     restart_backend(f"error during /generate: {e}")
                     continue
-        raise RuntimeError(f"sdxl NPU backend failure: {last_err}")
+        if last_err is not None:
+            raise RuntimeError(f"sdxl NPU backend failure: {last_err}")
+
+    # Release npu_lock BEFORE Stage 3 remote VAE decode so the next request's UNet overlaps with VAE!
+    vae_s = 0.0
+    if latent_b64 and not img_b64:
+        img_b64, vae_s = call_vae_decode(latent_b64, out_w, out_h, payload.get("output_format", "png"))
+        evt = dict(complete_obj)
+        evt.pop("latent_b64", None)
+        evt["image"] = img_b64
+        raw_sse = f"event: complete\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n".encode("utf-8")
+    return raw_sse, img_b64, npu_s, vae_s, used_model, out_w, out_h
 
 
-def record_success(clip_s: float, npu_s: float, active_s: float):
+def record_success(clip_s: float, npu_s: float, active_s: float, vae_s: float = 0.0):
     with state_lock:
         state["succeeded"] += 1
         state["total_clip_s"] += clip_s
         state["total_npu_s"] += npu_s
+        state["total_vae_s"] += vae_s
         state["total_gen_s"] += active_s
         state["last_clip_s"] = round(clip_s, 3)
         state["last_npu_s"] = round(npu_s, 3)
+        state["last_vae_s"] = round(vae_s, 3)
         state["last_gen_s"] = round(active_s, 3)
 
 
@@ -659,6 +726,7 @@ def stats_snapshot() -> dict:
     snap["model"] = snap["active_model"]
     snap["avg_clip_s"] = round(snap["total_clip_s"] / n, 3) if n else None
     snap["avg_npu_s"] = round(snap["total_npu_s"] / n, 3) if n else None
+    snap["avg_vae_s"] = round(snap["total_vae_s"] / n, 3) if n else None
     snap["avg_total_s"] = round(snap["total_gen_s"] / n, 3) if n else None
     snap["mem_available_mb"] = get_mem_available_mb()
     snap["mem_threshold_mb"] = MEM_THRESHOLD_MB
@@ -670,6 +738,7 @@ def build_system_status() -> dict:
     disk = get_disk_gb("/data")
     npu_ok, npu_ms = url_health(BACKEND_URL, timeout=1.5)
     clip_ok, clip_ms = url_health(CLIP_URL, timeout=1.5)
+    vae_ok, vae_ms = url_health(VAE_URL, timeout=1.5)
     gemma_ok, gemma_data, gemma_ms = fetch_json(f"{GEMMA_URL}/health", timeout=2.0)
     snap = stats_snapshot()
     return {
@@ -703,6 +772,9 @@ def build_system_status() -> dict:
             "clip_url": CLIP_URL,
             "clip_ok": clip_ok,
             "clip_latency_ms": clip_ms,
+            "vae_url": VAE_URL,
+            "vae_ok": vae_ok,
+            "vae_latency_ms": vae_ms,
             "gemma_url": GEMMA_URL,
             "gemma_ok": gemma_ok,
             "gemma_latency_ms": gemma_ms,
@@ -818,12 +890,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if path_only == "/health":
             npu_ok, _ = url_health(BACKEND_URL, timeout=2.0)
             clip_ok, _ = url_health(CLIP_URL, timeout=2.0)
+            vae_ok, _ = url_health(VAE_URL, timeout=2.0)
             ok = npu_ok and clip_ok
             snap = stats_snapshot()
             self._send_json(200 if ok else 503, {
                 "status": "ok" if ok else "degraded",
                 "backend": "ok" if npu_ok else "down",
                 "clip_backend": "ok" if clip_ok else "down",
+                "vae_backend": "ok" if vae_ok else "down",
                 **snap,
             })
             return
@@ -884,10 +958,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 if item is None:
                     break
                 idx, payload, fmt, seed, cond, clip_s, t_item0 = item
-                _, img_b64, npu_s, used_model, out_w, out_h = run_npu_stage(payload, cond)
-                active_s = clip_s + npu_s
+                _, img_b64, npu_s, vae_s, used_model, out_w, out_h = run_npu_stage(payload, cond)
+                active_s = clip_s + npu_s + vae_s
                 elapsed_s = time.time() - t_item0
-                record_success(clip_s, npu_s, active_s)
+                record_success(clip_s, npu_s, active_s, vae_s)
                 results.append({
                     "index": idx,
                     "prompt": payload["prompt"],
@@ -898,6 +972,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "output_format": fmt,
                     "clip_s": round(clip_s, 3),
                     "npu_s": round(npu_s, 3),
+                    "vae_s": round(vae_s, 3),
                     "timing_s": round(active_s, 3),
                     "elapsed_s": round(elapsed_s, 3),
                     "b64_json": img_b64,
@@ -969,13 +1044,13 @@ class ProxyHandler(BaseHTTPRequestHandler):
         t_req0 = time.time()
         try:
             cond, clip_s = call_clip_encode(payload)
-            raw_sse, img_b64, npu_s, used_model, out_w, out_h = run_npu_stage(payload, cond)
+            raw_sse, img_b64, npu_s, vae_s, used_model, out_w, out_h = run_npu_stage(payload, cond)
         except Exception as e:
             self._send_json(502, {"error": {"message": str(e), "type": "proxy_error"}})
             return
 
         total_s = time.time() - t_req0
-        record_success(clip_s, npu_s, total_s)
+        record_success(clip_s, npu_s, total_s, vae_s)
 
         if path_only == "/generate":
             self._send_bytes(200, "text/event-stream", raw_sse)
@@ -989,6 +1064,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 "X-Height": out_h,
                 "X-Clip-Time-S": f"{clip_s:.3f}",
                 "X-Npu-Time-S": f"{npu_s:.3f}",
+                "X-Vae-Time-S": f"{vae_s:.3f}",
                 "X-Gen-Time-S": f"{total_s:.3f}",
             })
         else:
@@ -1001,6 +1077,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 "output_format": fmt,
                 "clip_s": round(clip_s, 3),
                 "npu_s": round(npu_s, 3),
+                "vae_s": round(vae_s, 3),
                 "timing_s": round(total_s, 3),
                 "data": [{"b64_json": img_b64}],
             })
