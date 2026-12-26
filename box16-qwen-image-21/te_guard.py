@@ -21,15 +21,63 @@ DEFAULT_MAX_CHARS = int(os.environ.get("TE_PROMPT_MAX_CHARS", "480"))
 
 
 def clamp_prompt_for_te(prompt: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    """Trim extreme outlier prompts on comma/whitespace boundary to prevent exceeding PAD_TOKENS."""
-    if not prompt or len(prompt) <= max_chars:
+    """Trim extreme outlier prompts on comma/whitespace boundary to prevent exceeding PAD_TOKENS.
+
+    Counts non-ASCII (e.g. CJK) characters at 2.2x weight since they tokenize more densely
+    (~0.7-1.0 tok/char vs ~0.25 tok/char for English), protecting .16 TE (PAD=192) as well.
+    """
+    if not prompt:
         return prompt
-    cut = prompt[:max_chars]
+    weight = 0.0
+    cut_idx = len(prompt)
+    for i, ch in enumerate(prompt):
+        weight += 2.2 if ord(ch) > 127 else 1.0
+        if weight > max_chars:
+            cut_idx = i
+            break
+    if cut_idx >= len(prompt):
+        return prompt
+    cut = prompt[:cut_idx]
     for sep in (", ", "，", " "):
         idx = cut.rfind(sep)
-        if idx >= int(max_chars * 0.7):
+        if idx >= int(len(cut) * 0.7):
             return cut[:idx].rstrip(" ,，")
     return cut
+
+
+def clamp_te_items_tokens(items: list[dict], max_tokens: int) -> tuple[list[dict], list[tuple[int, int]]]:
+    """Slice FP16/BF16/F32 conditioning tensors to at most max_tokens along dim 1.
+
+    Box .17 runs sd-server with SD_KEEP_COMPUTE_WORKSPACE=1 and SD_QWEN21_PAD_TOKENS=96.
+    Any conditioning tensor with shape[1] > 96 enlarges the DiT graph sequence length and
+    corrupts the pinned Triple-HTP0 RPC compute workspace for all subsequent renders.
+    GGML tensor layout is shape=[hidden_dim, n_tokens] with hidden_dim contiguous (innermost),
+    so token t occupies bytes [t * hidden_dim * elem_bytes : (t + 1) * hidden_dim * elem_bytes].
+    """
+    clamped: list[tuple[int, int]] = []
+    if max_tokens <= 0:
+        return items, clamped
+    for it in items:
+        shape = it.get("shape")
+        if not (isinstance(shape, list) and len(shape) == 2):
+            continue
+        hidden_dim, n_tok = int(shape[0]), int(shape[1])
+        if n_tok <= max_tokens:
+            continue
+        b64 = it.get("data_b64")
+        if not b64:
+            continue
+        dtype = str(it.get("dtype", "f16")).lower()
+        elem_bytes = 4 if dtype in ("f32", "float32") else 2
+        raw = base64.b64decode(b64)
+        expected = hidden_dim * n_tok * elem_bytes
+        if len(raw) != expected:
+            continue
+        new_raw = raw[: hidden_dim * max_tokens * elem_bytes]
+        it["data_b64"] = base64.b64encode(new_raw).decode("ascii")
+        it["shape"] = [hidden_dim, max_tokens]
+        clamped.append((n_tok, max_tokens))
+    return items, clamped
 
 
 def check_f16_bytes_finite(raw: bytes) -> tuple[bool, str]:

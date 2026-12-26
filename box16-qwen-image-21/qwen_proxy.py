@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from te_guard import check_te_items_finite, clamp_prompt_for_te, heal_te_services
+from te_guard import check_te_items_finite, clamp_prompt_for_te, clamp_te_items_tokens, heal_te_services
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISTEN_HOST = os.environ.get("PROXY_HOST", "0.0.0.0")
@@ -26,6 +26,7 @@ TE_URL = os.environ.get("TE_URL", "http://127.0.0.1:18082").rstrip("/")
 DIT_URL = os.environ.get("DIT_URL", "http://192.168.124.17:18081").rstrip("/")
 BATCH_MAX = int(os.environ.get("TE_BATCH_MAX", "4"))
 BATCH_WINDOW_S = float(os.environ.get("TE_BATCH_WINDOW_S", "0.15"))
+DIT_MAX_COND_TOKENS = int(os.environ.get("DIT_MAX_COND_TOKENS", "96"))
 GPU22_URL = os.environ.get("GPU22_URL", "http://192.168.124.22:18210").rstrip("/")
 CONSOLE_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "console.html")
 
@@ -121,6 +122,7 @@ stats_lock = threading.Lock()
 stats = {
     "generated": 0,
     "non_native_adapted": 0,
+    "cond_tokens_clamped": 0,
     "te_batches": 0,
     "te_prompts": 0,
     "last_te_ms": 0,
@@ -271,14 +273,33 @@ class TEMicroBatcher:
                     if not ok_fin2:
                         raise RuntimeError(f"TE still corrupted after heal: {fin_msg2}")
                 te_ms = int(enc.get("ms", (time.time() - t0) * 1000))
+                orig_lens = [
+                    (it.get("shape")[1] if isinstance(it.get("shape"), list) and len(it.get("shape")) == 2 else 0)
+                    for it in items
+                ]
+                items, clamped_info = clamp_te_items_tokens(items, DIT_MAX_COND_TOKENS)
+                if clamped_info:
+                    print(
+                        f"[qwen-proxy] clamped TE cond tokens {clamped_info} to protect .17 workspace (PAD={DIT_MAX_COND_TOKENS})",
+                        flush=True,
+                    )
                 # Inject entire batch into .17 DiT in 1 HTTP call!
                 post_json(f"{DIT_URL}/v1/inject_cond", {"items": items}, timeout=30.0)
                 with stats_lock:
                     stats["te_batches"] += 1
                     stats["te_prompts"] += len(batch)
+                    stats["cond_tokens_clamped"] += len(clamped_info)
                     stats["last_te_ms"] = te_ms
-                for b, it in zip(batch, items):
-                    b["res"] = {"te_ms": te_ms, "batch_size": len(batch), "shape": it.get("shape")}
+                for b, it, orig_tok in zip(batch, items, orig_lens):
+                    sh = it.get("shape")
+                    final_tok = sh[1] if isinstance(sh, list) and len(sh) == 2 else orig_tok
+                    b["res"] = {
+                        "te_ms": te_ms,
+                        "batch_size": len(batch),
+                        "shape": sh,
+                        "orig_tokens": orig_tok,
+                        "cond_tokens": final_tok,
+                    }
                     b["ev"].set()
             except Exception as e:
                 with stats_lock:
@@ -352,6 +373,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True, "engine": "qwen-image-2.1-turbo-dualbox",
                 "active_model": am, "native_render_size": f"{native_w}x{native_h}",
+                "max_cond_tokens": DIT_MAX_COND_TOKENS,
                 "te_url": TE_URL, "dit_url": DIT_URL, "stats": st,
             })
         elif path in ("/api/models", "/v1/models"):
@@ -453,19 +475,22 @@ class Handler(BaseHTTPRequestHandler):
                     stats["last_error"] = None
 
                 client_ip = self.client_address[0] if self.client_address else "?"
+                orig_tok = te_info.get("orig_tokens", 0)
+                cond_tok = te_info.get("cond_tokens", orig_tok)
+                tok_str = f"{orig_tok}->{cond_tok}" if orig_tok != cond_tok else f"{cond_tok}"
                 if need_adapt:
                     p_ms = postproc_info["ms"] if postproc_info else 0
                     crop_s = postproc_info["crop"] if postproc_info else "?"
                     print(
                         f"[qwen-proxy] {client_ip} req={req_w}x{req_h} -> native={render_w}x{render_h} "
-                        f"crop={crop_s} resize={p_ms}ms te={te_info['te_ms']}ms(B={te_info['batch_size']}) "
+                        f"crop={crop_s} resize={p_ms}ms tok={tok_str} te={te_info['te_ms']}ms(B={te_info['batch_size']}) "
                         f"dit={dit_s:.2f}s",
                         flush=True,
                     )
                 else:
                     print(
                         f"[qwen-proxy] {client_ip} req={req_w}x{req_h} (native) "
-                        f"te={te_info['te_ms']}ms(B={te_info['batch_size']}) dit={dit_s:.2f}s",
+                        f"tok={tok_str} te={te_info['te_ms']}ms(B={te_info['batch_size']}) dit={dit_s:.2f}s",
                         flush=True,
                     )
 
