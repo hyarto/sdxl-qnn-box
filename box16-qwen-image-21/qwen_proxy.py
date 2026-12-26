@@ -10,6 +10,9 @@ import base64
 import json
 import os
 import random
+import struct
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -117,12 +120,82 @@ dit_lock = threading.Lock()
 stats_lock = threading.Lock()
 stats = {
     "generated": 0,
+    "non_native_adapted": 0,
     "te_batches": 0,
     "te_prompts": 0,
     "last_te_ms": 0,
     "last_dit_s": 0.0,
     "last_error": None,
 }
+
+
+def get_native_render_size() -> tuple[int, int]:
+    """Return Box .17's locked native DiT (width, height) from the active preset.
+
+    Box .17 runs sd-server with SD_KEEP_COMPUTE_WORKSPACE=1 on Triple-HTP0 RPC.
+    Sending any other (width, height) corrupts the HTP0 compute workspace for all
+    subsequent renders until qwen-dit-server restarts.
+    """
+    with active_model_lock:
+        p = PRESETS[active_model_id]
+    return int(p["width"]), int(p["height"])
+
+
+def crop_and_resize_png_bytes(png_bytes: bytes, req_w: int, req_h: int) -> tuple[bytes, dict]:
+    """Center-crop PNG to target aspect ratio and Lanczos-scale to (req_w, req_h) via GStreamer."""
+    if len(png_bytes) < 24 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("input image is not a valid PNG")
+    src_w, src_h = struct.unpack(">II", png_bytes[16:24])
+    if src_w == req_w and src_h == req_h:
+        return png_bytes, {"src": f"{src_w}x{src_h}", "crop": f"{src_w}x{src_h}", "dst": f"{req_w}x{req_h}", "ms": 0}
+
+    src_ar = src_w / src_h
+    dst_ar = req_w / req_h
+    if src_ar > dst_ar:
+        crop_h = src_h
+        crop_w = max(1, min(src_w, int(round(src_h * dst_ar))))
+    else:
+        crop_w = src_w
+        crop_h = max(1, min(src_h, int(round(src_w / dst_ar))))
+    left = (src_w - crop_w) // 2
+    right = src_w - crop_w - left
+    top = (src_h - crop_h) // 2
+    bottom = src_h - crop_h - top
+
+    t0 = time.time()
+    with tempfile.TemporaryDirectory(prefix="qwen_crop_") as td:
+        inp = os.path.join(td, "in.png")
+        outp = os.path.join(td, "out.png")
+        with open(inp, "wb") as f:
+            f.write(png_bytes)
+        cmd = [
+            "gst-launch-1.0", "-q",
+            "filesrc", f"location={inp}", "!", "pngdec", "!",
+            "videocrop", f"top={top}", f"bottom={bottom}", f"left={left}", f"right={right}", "!",
+            "videoscale", "method=3", "!",
+            f"video/x-raw,width={req_w},height={req_h}", "!",
+            "pngenc", "compression-level=3", "!",
+            "filesink", f"location={outp}",
+        ]
+        res = subprocess.run(cmd, capture_output=True, timeout=20)
+        if res.returncode != 0 or not os.path.isfile(outp):
+            err = res.stderr.decode("utf-8", errors="ignore")[:240]
+            raise RuntimeError(f"gst crop/resize failed (rc={res.returncode}): {err}")
+        with open(outp, "rb") as f:
+            out_bytes = f.read()
+
+    if len(out_bytes) < 24 or out_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError("gst crop/resize produced invalid PNG")
+    out_w, out_h = struct.unpack(">II", out_bytes[16:24])
+    if (out_w, out_h) != (req_w, req_h):
+        raise RuntimeError(f"gst output size mismatch: got {out_w}x{out_h}, expected {req_w}x{req_h}")
+    dt_ms = int((time.time() - t0) * 1000)
+    return out_bytes, {
+        "src": f"{src_w}x{src_h}",
+        "crop": f"{crop_w}x{crop_h}",
+        "dst": f"{req_w}x{req_h}",
+        "ms": dt_ms,
+    }
 
 
 def post_json(url: str, payload: dict, timeout: float = 180.0) -> dict:
@@ -237,11 +310,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_json(self, code: int, obj: dict):
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _read_json(self) -> dict:
         n = int(self.headers.get("Content-Length", "0"))
@@ -270,11 +346,13 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/health", "/api/health", "/api/status"):
             with active_model_lock:
                 am = active_model_id
+            native_w, native_h = get_native_render_size()
             with stats_lock:
                 st = dict(stats)
             self._send_json(200, {
                 "ok": True, "engine": "qwen-image-2.1-turbo-dualbox",
-                "active_model": am, "te_url": TE_URL, "dit_url": DIT_URL, "stats": st,
+                "active_model": am, "native_render_size": f"{native_w}x{native_h}",
+                "te_url": TE_URL, "dit_url": DIT_URL, "stats": st,
             })
         elif path in ("/api/models", "/v1/models"):
             with active_model_lock:
@@ -311,11 +389,20 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "prompt required"})
                     return
                 model_id, preset = resolve_preset(body.get("model"))
-                w = int(body.get("width") or preset["width"])
-                h = int(body.get("height") or preset["height"])
+                req_w = int(body.get("width") or preset["width"])
+                req_h = int(body.get("height") or preset["height"])
                 if "size" in body and "x" in str(body["size"]):
                     parts = str(body["size"]).lower().split("x")
-                    w, h = int(parts[0]), int(parts[1])
+                    req_w, req_h = int(parts[0]), int(parts[1])
+                if not (64 <= req_w <= 2048 and 64 <= req_h <= 2048):
+                    self._send_json(400, {"error": f"invalid size {req_w}x{req_h} (must be 64..2048)"})
+                    return
+
+                # Always render on .17 at the locked native preset resolution so
+                # SD_KEEP_COMPUTE_WORKSPACE=1 HTP0 graph shape never reallocates/corrupts.
+                render_w, render_h = get_native_render_size()
+                need_adapt = (req_w != render_w or req_h != render_h)
+
                 steps = int(preset["steps"])
                 sigmas = list(preset["sigmas"])
                 seed = body.get("seed")
@@ -325,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
                     seed = int(seed)
 
                 # Step 1: Micro-batched Qwen3-VL-8B Dual-HTP0 encoding on .16 + FP16 injection to .17
-                te_info = batcher.encode_and_inject(prompt, w, h)
+                te_info = batcher.encode_and_inject(prompt, render_w, render_h)
 
                 # Step 2: Serialized Triple-HTP0 DiT + TAEQI2.1 render on .17 (0.1ms TE hit!)
                 extra = json.dumps({
@@ -338,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 dit_payload = {
                     "prompt": f"{prompt}<sd_cpp_extra_args>{extra}</sd_cpp_extra_args>",
-                    "size": f"{w}x{h}",
+                    "size": f"{render_w}x{render_h}",
                     "response_format": "b64_json",
                 }
                 t_dit = time.time()
@@ -346,24 +433,60 @@ class Handler(BaseHTTPRequestHandler):
                     dit_resp = post_json(f"{DIT_URL}/v1/images/generations", dit_payload, timeout=240.0)
                 dit_s = time.time() - t_dit
 
+                # Step 3: If caller asked for a non-native resolution, center-crop + Lanczos resize
+                postproc_info = None
+                if need_adapt and isinstance(dit_resp.get("data"), list):
+                    for item in dit_resp["data"]:
+                        b64_in = item.get("b64_json")
+                        if not b64_in:
+                            continue
+                        png_out, postproc_info = crop_and_resize_png_bytes(
+                            base64.b64decode(b64_in), req_w, req_h
+                        )
+                        item["b64_json"] = base64.b64encode(png_out).decode("ascii")
+
                 with stats_lock:
                     stats["generated"] += 1
+                    if need_adapt:
+                        stats["non_native_adapted"] += 1
                     stats["last_dit_s"] = round(dit_s, 2)
                     stats["last_error"] = None
 
-                dit_resp["width"] = w
-                dit_resp["height"] = h
+                client_ip = self.client_address[0] if self.client_address else "?"
+                if need_adapt:
+                    p_ms = postproc_info["ms"] if postproc_info else 0
+                    crop_s = postproc_info["crop"] if postproc_info else "?"
+                    print(
+                        f"[qwen-proxy] {client_ip} req={req_w}x{req_h} -> native={render_w}x{render_h} "
+                        f"crop={crop_s} resize={p_ms}ms te={te_info['te_ms']}ms(B={te_info['batch_size']}) "
+                        f"dit={dit_s:.2f}s",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[qwen-proxy] {client_ip} req={req_w}x{req_h} (native) "
+                        f"te={te_info['te_ms']}ms(B={te_info['batch_size']}) dit={dit_s:.2f}s",
+                        flush=True,
+                    )
+
+                dit_resp["width"] = req_w
+                dit_resp["height"] = req_h
+                dit_resp["render_width"] = render_w
+                dit_resp["render_height"] = render_h
+                dit_resp["adapted"] = need_adapt
                 dit_resp["seed"] = seed
                 dit_resp["model"] = model_id
                 dit_resp["timings"] = {
                     "te_ms": te_info["te_ms"],
                     "te_batch_size": te_info["batch_size"],
                     "dit_s": round(dit_s, 2),
+                    "postproc_ms": postproc_info["ms"] if postproc_info else 0,
                 }
                 self._send_json(200, dit_resp)
             except Exception as e:
                 with stats_lock:
                     stats["last_error"] = str(e)
+                print(f"[qwen-proxy] ERROR: {e}", flush=True)
                 self._send_json(500, {"error": str(e)})
             return
 
