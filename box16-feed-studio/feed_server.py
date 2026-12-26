@@ -2024,6 +2024,8 @@ def get_summary_stats() -> dict:
             "enabled": bool(ccfg_live.get("enabled", False)),
             "endpoint": ccfg_live.get("endpoint", ""),
             "feed_only_keepers": only_keepers_live,
+            "auto_drop_reject": bool(ccfg_live.get("auto_drop_reject", True)),
+            "skip_hf_reject": bool(ccfg_live.get("skip_hf_reject", True)),
             "keeper_min_score": keep_th_live,
             "reject_fused_c": float(ccfg_live.get("reject_fused_c", 0.175)),
             "scored_count": critic_scored_cnt,
@@ -2165,7 +2167,12 @@ class FeedHandler(BaseHTTPRequestHandler):
             now = time.time()
             with runtime_lock:
                 critic_healthy = (critic_state["online"] is not False) or (now - critic_state["last_fail_ts"] > 30.0)
-            hold_fresh = bool(ccfg.get("enabled") and ccfg.get("hold_until_scored", True) and critic_healthy)
+            hold_fresh = bool(
+                ccfg.get("enabled")
+                and ccfg.get("hold_until_scored", True)
+                and critic_healthy
+                and (ccfg.get("auto_drop_reject", True) or only_keepers)
+            )
             eligible_latest_seq, pool_bytes, matched = items_db.get_feed_manifest(
                 after_seq=after_seq,
                 limit=limit,

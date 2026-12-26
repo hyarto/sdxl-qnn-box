@@ -106,7 +106,10 @@
       <div class="sub" id="stRateSub" style="margin-top:4px">-</div>
     </div>
     <div class="card">
-      <div class="sub">24h 精品率 (.9 VLM 质检)</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+        <div class="sub">24h 精品率 (.9 VLM 质检)</div>
+        <button id="btnAutoDrop" type="button" onclick="toggleAutoDrop()" style="padding:2px 8px;font-size:11px;border-radius:999px">畸形拦截: -</button>
+      </div>
       <div class="big" id="stKeep" style="color:#4ade80">-</div>
       <div class="bar"><div id="stKeepBar" style="width:0%;background:linear-gradient(90deg,#10b981,#34d399)"></div></div>
       <div class="sub" id="stKeepSub" style="margin-top:4px">-</div>
@@ -221,12 +224,19 @@
         <div class="field"><label>WebP 质量 (20-98)</label><input id="prQ" type="number" min="20" max="98" value="82" /></div>
       </div>
       <hr style="border:0;border-top:1px solid var(--border);margin:14px 0"/>
-      <div class="row-3">
+      <div class="row-2" style="margin-bottom:8px">
         <div class="field"><label>手机同步策略</label>
           <label style="display:flex;align-items:center;gap:6px;height:36px;color:#86efac;cursor:pointer">
             <input id="crOnlyKeep" type="checkbox" style="width:auto"/> 仅同步精品给手机
           </label>
         </div>
+        <div class="field"><label>畸形自动拦截（关掉=仅打分不删图）</label>
+          <label style="display:flex;align-items:center;gap:6px;height:36px;color:#fca5a5;cursor:pointer">
+            <input id="crAutoDrop" type="checkbox" style="width:auto" onchange="syncAutoDropUI()"/> 开启畸形自动拦截
+          </label>
+        </div>
+      </div>
+      <div class="row-2">
         <div class="field"><label>精品门槛 keep_score (0.3-0.85)</label><input id="crKeepTh" type="number" step="0.05" min="0.1" max="0.95" value="0.50" /></div>
         <div class="field"><label>畸形拦截 fused_c (0.1-0.5)</label><input id="crRejC" type="number" step="0.01" min="0.05" max="0.9" value="0.175" /></div>
       </div>
@@ -257,6 +267,31 @@ let tasks = [];
 let editingTaskId = null;
 let curTab = 'latest';
 let running = false;
+let autoDropEnabled = true;
+
+function syncAutoDropUI() {
+  const cb = document.getElementById('crAutoDrop');
+  const inp = document.getElementById('crRejC');
+  if (cb && inp) {
+    inp.disabled = !cb.checked;
+    inp.style.opacity = cb.checked ? '1' : '0.45';
+  }
+}
+
+async function toggleAutoDrop() {
+  const next = !autoDropEnabled;
+  const r = await fetch('/api/config', {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({critic: {auto_drop_reject: next}}),
+  });
+  if (!r.ok) { banner('切换畸形拦截失败', 'err'); return; }
+  autoDropEnabled = next;
+  const cb = document.getElementById('crAutoDrop');
+  if (cb) { cb.checked = next; syncAutoDropUI(); }
+  banner(next ? '已开启畸形自动拦截（超过阈值自动丢弃）' : '已关闭畸形自动拦截（仅打分记录，不删图，方便 Mark 攒数据）', 'ok');
+  fetchStatus();
+}
 
 function banner(msg, kind='') {
   const b = document.getElementById('banner');
@@ -313,11 +348,19 @@ async function fetchStatus() {
   document.getElementById('stDisk').textContent = `/data 剩余 ${d.disk_data.free_gb} GB / ${d.disk_data.total_gb} GB`;
 
   const cr = d.critic || {};
+  autoDropEnabled = cr.auto_drop_reject !== false;
+  const btnAD = document.getElementById('btnAutoDrop');
+  if (btnAD) {
+    btnAD.textContent = autoDropEnabled ? '拦截: 开' : '拦截: 关(仅打分)';
+    btnAD.style.background = autoDropEnabled ? 'rgba(239,68,68,.20)' : 'rgba(56,189,248,.18)';
+    btnAD.style.borderColor = autoDropEnabled ? 'rgba(248,113,113,.45)' : 'rgba(56,189,248,.45)';
+    btnAD.style.color = autoDropEnabled ? '#fca5a5' : '#7dd3fc';
+  }
   const kr = cr.keeper_rate_24h ?? 0;
   document.getElementById('stKeep').textContent = cr.scored_24h ? `${kr.toFixed(1)}%` : '-';
   document.getElementById('stKeepBar').style.width = Math.min(100, kr).toFixed(1) + '%';
   document.getElementById('stKeepSub').textContent = cr.scored_24h
-    ? `精品 ${cr.keeper_24h} · 普通 ${cr.ok_24h} · 拦截 ${cr.reject_24h} (${(cr.reject_rate_24h||0).toFixed(1)}%) · 均分 ${(cr.avg_keep_24h||0).toFixed(2)} | ${cr.feed_only_keepers ? '手机仅推精品 ≥' + cr.keeper_min_score : '推送全部'}`
+    ? `精品 ${cr.keeper_24h} · 普通 ${cr.ok_24h} · 低分 ${cr.reject_24h} (${(cr.reject_rate_24h||0).toFixed(1)}%) · 均分 ${(cr.avg_keep_24h||0).toFixed(2)} | ${autoDropEnabled ? '自动拦截开' : '自动拦截关(仅打分)'} · ${cr.feed_only_keepers ? '仅推精品 ≥' + cr.keeper_min_score : '推送全部'}`
     : '等待 .9 质检打分...';
 
   const sb = document.getElementById('shardBox');
@@ -342,6 +385,8 @@ async function fetchConfig() {
   document.getElementById('prQ').value = c.product.webp_quality || 82;
   const cr = c.critic || {};
   document.getElementById('crOnlyKeep').checked = cr.feed_only_keepers !== false;
+  document.getElementById('crAutoDrop').checked = cr.auto_drop_reject !== false;
+  syncAutoDropUI();
   document.getElementById('crKeepTh').value = cr.keeper_min_score ?? 0.50;
   document.getElementById('crRejC').value = cr.reject_fused_c ?? 0.175;
 }
@@ -367,6 +412,7 @@ async function saveConfig() {
     },
     critic: {
       feed_only_keepers: document.getElementById('crOnlyKeep').checked,
+      auto_drop_reject: document.getElementById('crAutoDrop').checked,
       keeper_min_score: Number(document.getElementById('crKeepTh').value),
       reject_fused_c: Number(document.getElementById('crRejC').value),
     }
