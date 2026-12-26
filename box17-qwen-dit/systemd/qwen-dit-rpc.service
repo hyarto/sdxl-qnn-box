@@ -1,0 +1,13 @@
+[Unit]
+Description=Qwen-Image-2.1 Triple-HTP0 ggml-rpc Backend (:50052-50054)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/data/qwen_image_21/start_dit_rpc.sh
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

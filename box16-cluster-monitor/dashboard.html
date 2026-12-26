@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Cluster Metrics · 8 Gen 3</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+if (window.tailwind) {
+  tailwind.config = {
+    darkMode: 'class',
+    theme: {
+      extend: {
+        fontFamily: {
+          sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+          mono: ['"JetBrains Mono"', '"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        }
+      }
+    }
+  };
+}
+</script>
+<style>
+  :root {
+    --bg: #0a0a0c;
+    --surface: rgba(24, 24, 27, 0.72);
+    --surface-subtle: rgba(18, 18, 21, 0.75);
+    --border: rgba(63, 63, 70, 0.65);
+    --border-hover: rgba(113, 113, 122, 0.75);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: #f4f4f5;
+    min-height: 100vh;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Subtle Frigate / shadcn frosted matte surface */
+  .card {
+    background: var(--surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    transition: border-color .16s ease, background-color .16s ease;
+  }
+  .card:hover {
+    border-color: var(--border-hover);
+  }
+  .topbar {
+    background: rgba(10, 10, 12, 0.82);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid rgba(39, 39, 42, 0.9);
+  }
+
+  .num { font-variant-numeric: tabular-nums; }
+  .bar-fill { transition: width .35s ease; }
+
+  .win-active {
+    background: #27272a !important;
+    color: #fafafa !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+
+  .chart-tooltip {
+    position: absolute; pointer-events: none; display: none; z-index: 20;
+    background: rgba(18, 18, 21, 0.94);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid #3f3f46;
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+  }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 999px; }
+</style>
+</head>
+<body class="bg-[#0a0a0c] text-zinc-100">
+
+<!-- Sticky Frigate-style Minimal Topbar -->
+<header class="topbar sticky top-0 z-30">
+  <div class="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" id="hubDot"></div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm sm:text-[15px] font-semibold text-zinc-100 tracking-tight truncate">
+            Cluster System Metrics
+          </h1>
+          <span class="hidden sm:inline-block text-[11px] font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded">
+            4× 8 Gen 3
+          </span>
+        </div>
+        <div class="text-[11px] text-zinc-500 num truncate" id="subLine">连接中…</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <!-- Segmented Time Window Selector -->
+      <div class="inline-flex items-center bg-zinc-900/90 border border-zinc-800 rounded-lg p-0.5">
+        <button class="win-btn win-active px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer" data-win="5m">5m</button>
+        <button class="win-btn px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer" data-win="30m">30m</button>
+        <button class="win-btn px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer" data-win="6h">6h</button>
+        <button class="win-btn px-2.5 py-1 rounded-md text-xs font-medium text-zinc-400 hover:text-zinc-200 transition cursor-pointer" data-win="24h">24h</button>
+      </div>
+
+      <button id="pauseBtn" class="bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer">
+        暂停
+      </button>
+
+      <div class="hidden lg:flex items-center gap-1.5 pl-2 border-l border-zinc-800">
+        <a href="http://192.168.124.16:18080" target="_blank" class="text-xs text-zinc-400 hover:text-zinc-100 px-2 py-1 rounded-md hover:bg-zinc-900 transition">Qwen-Img</a>
+        <a href="http://192.168.124.16:18090" target="_blank" class="text-xs text-zinc-400 hover:text-zinc-100 px-2 py-1 rounded-md hover:bg-zinc-900 transition">Feed</a>
+        <a href="http://192.168.124.9:18082/docs" target="_blank" class="text-xs text-zinc-400 hover:text-zinc-100 px-2 py-1 rounded-md hover:bg-zinc-900 transition">Embed</a>
+        <a href="http://192.168.124.43:18300" target="_blank" class="text-xs text-emerald-400 hover:text-emerald-200 px-2 py-1 rounded-md hover:bg-zinc-900 transition">Zen Garden</a>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 space-y-6">
+
+  <!-- Overview Stat Strip -->
+  <section class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3" id="kpiGrid"></section>
+
+  <!-- Compute Nodes (Frigate Hardware/Detector Cards Style) -->
+  <section class="space-y-3">
+    <div class="flex items-center justify-between">
+      <h2 class="text-xs font-medium uppercase tracking-wider text-zinc-400">Nodes</h2>
+      <span class="text-[11px] font-mono text-zinc-500" id="winBadge">Window: 5m</span>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5" id="nodesGrid"></div>
+  </section>
+
+  <!-- External GPU Consumer (.22 RTX 5060 DiT) -->
+  <section class="space-y-3" id="gpu22Section">
+    <div class="flex items-center justify-between">
+      <h2 class="text-xs font-medium uppercase tracking-wider text-zinc-400">GPU DiT Consumer (.22 RTX 5060)</h2>
+      <span class="text-[11px] font-mono text-zinc-500">http://192.168.124.22:18210</span>
+    </div>
+    <div id="gpu22Panel" class="card rounded-xl p-4"></div>
+  </section>
+
+  <!-- Trend Charts (Frigate Clean Area Charts) -->
+  <section class="space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-xs font-medium uppercase tracking-wider text-zinc-400">Trends &amp; Window Averages</h2>
+      <span class="text-[11px] text-zinc-500">虚线为窗口均值 · NPU 占用基于 10Hz FastRPC 活跃占空比</span>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+      <div class="card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-xs font-medium text-zinc-200">NPU Utilization <span class="text-zinc-500 font-mono">%</span></div>
+          <div class="flex flex-wrap gap-3 text-[11px] text-zinc-400 num" id="leg-npu"></div>
+        </div>
+        <div class="relative w-full h-[185px]"><canvas id="ch-npu" class="w-full h-full block"></canvas><div class="chart-tooltip num" id="tt-npu"></div></div>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-xs font-medium text-zinc-200">CPU Utilization <span class="text-zinc-500 font-mono">%</span></div>
+          <div class="flex flex-wrap gap-3 text-[11px] text-zinc-400 num" id="leg-cpu"></div>
+        </div>
+        <div class="relative w-full h-[185px]"><canvas id="ch-cpu" class="w-full h-full block"></canvas><div class="chart-tooltip num" id="tt-cpu"></div></div>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-xs font-medium text-zinc-200">NPU Temperature <span class="text-zinc-500 font-mono">°C</span></div>
+          <div class="flex flex-wrap gap-3 text-[11px] text-zinc-400 num" id="leg-temp_npu"></div>
+        </div>
+        <div class="relative w-full h-[185px]"><canvas id="ch-temp_npu" class="w-full h-full block"></canvas><div class="chart-tooltip num" id="tt-temp_npu"></div></div>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-xs font-medium text-zinc-200">CPU Temperature <span class="text-zinc-500 font-mono">°C</span></div>
+          <div class="flex flex-wrap gap-3 text-[11px] text-zinc-400 num" id="leg-temp_cpu"></div>
+        </div>
+        <div class="relative w-full h-[185px]"><canvas id="ch-temp_cpu" class="w-full h-full block"></canvas><div class="chart-tooltip num" id="tt-temp_cpu"></div></div>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-xs font-medium text-zinc-200">Memory Usage <span class="text-zinc-500 font-mono">%</span></div>
+          <div class="flex flex-wrap gap-3 text-[11px] text-zinc-400 num" id="leg-ram"></div>
+        </div>
+        <div class="relative w-full h-[185px]"><canvas id="ch-ram" class="w-full h-full block"></canvas><div class="chart-tooltip num" id="tt-ram"></div></div>
+      </div>
+
+      <div class="card rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div class="text-xs font-medium text-zinc-200">GPU Utilization <span class="text-zinc-500 font-mono">%</span></div>
+          <div class="flex flex-wrap gap-3 text-[11px] text-zinc-400 num" id="leg-gpu"></div>
+        </div>
+        <div class="relative w-full h-[185px]"><canvas id="ch-gpu" class="w-full h-full block"></canvas><div class="chart-tooltip num" id="tt-gpu"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Clean Summary Table -->
+  <section class="space-y-3">
+    <h2 class="text-xs font-medium uppercase tracking-wider text-zinc-400">Summary Table</h2>
+    <div class="card rounded-xl overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs num">
+          <thead>
+            <tr class="text-[11px] text-zinc-400 border-b border-zinc-800 bg-zinc-900/50">
+              <th class="text-left py-2.5 px-4 font-medium">Node</th>
+              <th class="text-center py-2.5 px-3 font-medium">Status</th>
+              <th class="text-right py-2.5 px-3 font-medium">CPU (Cur / Avg)</th>
+              <th class="text-right py-2.5 px-3 font-medium">NPU (Cur / Avg · IRQ/s)</th>
+              <th class="text-right py-2.5 px-3 font-medium">GPU (Cur / Avg)</th>
+              <th class="text-right py-2.5 px-3 font-medium">RAM (Cur / Avg)</th>
+              <th class="text-right py-2.5 px-3 font-medium">NPU Temp (Avg / Max)</th>
+              <th class="text-right py-2.5 px-3 font-medium">CPU Temp (Avg / Max)</th>
+              <th class="text-right py-2.5 px-3 font-medium">/data Disk</th>
+              <th class="text-right py-2.5 px-4 font-medium">Net RX / TX</th>
+            </tr>
+          </thead>
+          <tbody id="summaryBody" class="divide-y divide-zinc-800/70"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer class="text-center text-[11px] text-zinc-600 py-2 font-mono">
+    192.168.124.16:18099 · 3s polling · 24h rolling buffer
+  </footer>
+</main>
+
+<script>
+let curWin = '5m';
+let paused = false;
+let lastData = null;
+
+// Understated Frigate-inspired node series colors
+const NODE_COLORS = {
+  'box-9':  '#60a5fa', // muted blue
+  'box-15': '#a78bfa', // muted violet
+  'box-16': '#f472b6', // muted rose
+  'box-17': '#34d399', // muted emerald
+};
+function nodeColor(n) {
+  return NODE_COLORS[n.node_id] || n.color || '#94a3b8';
+}
+
+const CHARTS = [
+  { id: 'npu',      key: 'npu',      statKey: 'avg_npu',      unit: '%',  yMin: 0,  yMax: 100 },
+  { id: 'cpu',      key: 'cpu',      statKey: 'avg_cpu',      unit: '%',  yMin: 0,  yMax: 100 },
+  { id: 'temp_npu', key: 'temp_npu', statKey: 'avg_temp_npu', unit: '°C', yMin: 25, yMax: 105 },
+  { id: 'temp_cpu', key: 'temp_cpu', statKey: 'avg_temp_cpu', unit: '°C', yMin: 25, yMax: 105 },
+  { id: 'ram',      key: 'ram',      statKey: 'avg_ram',      unit: '%',  yMin: 0,  yMax: 100 },
+  { id: 'gpu',      key: 'gpu',      statKey: 'avg_gpu',      unit: '%',  yMin: 0,  yMax: 100 },
+];
+const chartMeta = {};
+
+function fmt(v, suffix='') {
+  return (v === null || v === undefined || Number.isNaN(v)) ? '--' : `${Number(v).toFixed(1)}${suffix}`;
+}
+function fmtUptime(s) {
+  if (!s) return '--';
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+function tempColorCls(t) {
+  if (t === null || t === undefined) return 'text-zinc-500';
+  if (t >= 88) return 'text-rose-400';
+  if (t >= 75) return 'text-amber-400';
+  return 'text-zinc-200';
+}
+function barTone(p, base='bg-blue-500') {
+  if (p >= 90) return 'bg-rose-500';
+  if (p >= 75) return 'bg-amber-500';
+  return base;
+}
+function fmtClock(ts) {
+  const d = new Date(ts * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+function fmtNet(kbps) {
+  if (kbps === null || kbps === undefined) return '--';
+  if (kbps >= 1024) return `${(kbps / 1024).toFixed(2)} MB/s`;
+  return `${kbps.toFixed(0)} KB/s`;
+}
+function hexAlpha(hex, a) {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.slice(0,2), 16), g = parseInt(h.slice(2,4), 16), b = parseInt(h.slice(4,6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+function renderKpis(c) {
+  const ramUsedGb = (c.total_ram_used_mb / 1024).toFixed(1);
+  const ramTotGb = (c.total_ram_total_mb / 1024).toFixed(1);
+  const items = [
+    { lbl: 'Online Nodes', val: `${c.online_nodes} / ${c.total_nodes}`, sub: 'All systems nominal', cls: c.online_nodes === c.total_nodes ? 'text-emerald-400' : 'text-amber-400' },
+    { lbl: 'Cluster NPU', val: fmt(c.cur_avg_npu, '%'), sub: `${curWin} avg ${fmt(c.win_avg_npu, '%')}`, cls: 'text-zinc-100' },
+    { lbl: 'Cluster CPU', val: fmt(c.cur_avg_cpu, '%'), sub: `${curWin} avg ${fmt(c.win_avg_cpu, '%')}`, cls: 'text-zinc-100' },
+    { lbl: 'Cluster Memory', val: fmt(c.ram_pct, '%'), sub: `${ramUsedGb} / ${ramTotGb} GiB`, cls: 'text-zinc-100' },
+    { lbl: 'Cluster /data', val: fmt(c.disk_pct, '%'), sub: `${c.total_disk_used_gb.toFixed(1)} / ${c.total_disk_total_gb.toFixed(1)} GiB`, cls: 'text-zinc-100' },
+    { lbl: 'Peak Temp', val: fmt(c.hottest_temp_c, '°C'), sub: `${c.hottest_node || '--'} · NPU avg ${fmt(c.win_avg_temp_npu, '°C')}`, cls: tempColorCls(c.hottest_temp_c) },
+  ];
+  const fc = c.feed_critic;
+  if (fc && fc.scored_24h > 0) {
+    items.push({
+      lbl: '24h 精品率',
+      val: `${Number(fc.keeper_rate_24h || 0).toFixed(1)}%`,
+      sub: `${fc.keeper_24h}/${fc.scored_24h} · 拦截 ${Number(fc.reject_rate_24h || 0).toFixed(1)}% · ≥${fc.keeper_min_score}`,
+      cls: 'text-emerald-400',
+    });
+  } else {
+    items.push({ lbl: '24h 精品率', val: '--', sub: '等待 VLM 质检', cls: 'text-zinc-500' });
+  }
+  document.getElementById('kpiGrid').innerHTML = items.map(k => `
+    <div class="card rounded-xl px-4 py-3">
+      <div class="text-[11px] font-medium text-zinc-400">${k.lbl}</div>
+      <div class="text-xl font-semibold tracking-tight mt-0.5 num ${k.cls}">${k.val}</div>
+      <div class="text-[11px] text-zinc-500 mt-0.5 num truncate">${k.sub}</div>
+    </div>
+  `).join('');
+}
+
+function metricBlock(label, valueStr, subStr, pct, barCls) {
+  const w = Math.max(0, Math.min(100, Number(pct) || 0));
+  return `
+    <div class="space-y-1.5">
+      <div class="flex items-baseline justify-between gap-2 text-xs num">
+        <span class="text-zinc-400 font-medium">${label} <span class="text-[11px] font-normal text-zinc-500">${subStr}</span></span>
+        <span class="font-semibold text-zinc-100">${valueStr}</span>
+      </div>
+      <div class="h-1.5 w-full rounded-full bg-zinc-800/90 overflow-hidden">
+        <div class="h-full rounded-full bar-fill ${barCls}" style="width:${w}%"></div>
+      </div>
+    </div>
+  `;
+}
+
+function renderNodes(nodes) {
+  document.getElementById('nodesGrid').innerHTML = nodes.map(n => {
+    const l = n.latest || {};
+    const s = n.stats || {};
+    const col = nodeColor(n);
+    const ramUsedG = l.ram_used_mb ? (l.ram_used_mb / 1024).toFixed(2) : '--';
+    const ramTotG = l.ram_total_mb ? (l.ram_total_mb / 1024).toFixed(1) : '--';
+    const clients = (l.npu_clients || []).map(x =>
+      `<span class="inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-200 border border-zinc-700/80"><span class="w-1.5 h-1.5 rounded-full" style="background:${col}"></span>${x}</span>`
+    ).join('');
+    const svcs = (l.services || []).map(x =>
+      `<span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900/60 text-zinc-400 border border-zinc-800">${x}</span>`
+    ).join('');
+
+    return `
+      <div class="card rounded-xl p-4 space-y-3.5 ${n.online ? '' : 'opacity-60'}">
+        <!-- Header -->
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-zinc-800/80">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background:${n.online ? col : '#f43f5e'}"></span>
+              <span class="text-sm font-semibold text-zinc-100">${n.node_name}</span>
+              <span class="text-[11px] font-mono text-zinc-500">${n.ip}</span>
+            </div>
+            <div class="text-xs text-zinc-400 mt-0.5 truncate">${n.node_role}</div>
+          </div>
+          <div class="text-right text-[11px] font-mono text-zinc-500 num shrink-0">
+            <div class="${n.online ? 'text-emerald-400' : 'text-rose-400'}">${n.online ? 'Online' : (n.age_s !== null ? `Offline ${Math.round(n.age_s)}s` : 'Pending')}</div>
+            <div>up ${fmtUptime(l.uptime_s)} · load ${l.load1 !== undefined ? l.load1.toFixed(2) : '--'}</div>
+          </div>
+        </div>
+
+        <!-- 2-Column Clean Progress Metrics -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
+          ${metricBlock('NPU', fmt(l.npu_pct,'%'), `avg ${fmt(s.avg_npu,'%')} · ${l.npu_irq_rate !== undefined ? l.npu_irq_rate.toFixed(1) : '0'}/s`, l.npu_pct, 'bg-blue-500')}
+          ${metricBlock('CPU', fmt(l.cpu_pct,'%'), `avg ${fmt(s.avg_cpu,'%')} · ${Math.round(l.cpu_freq_mhz||0)} MHz`, l.cpu_pct, barTone(l.cpu_pct||0, 'bg-sky-500'))}
+          ${metricBlock('Memory', fmt(l.ram_pct,'%'), `${ramUsedG} / ${ramTotG} GiB`, l.ram_pct, barTone(l.ram_pct||0, 'bg-emerald-500'))}
+          ${metricBlock('Disk /data', fmt(l.disk_data_pct,'%'), `${l.disk_data_used_gb !== undefined ? l.disk_data_used_gb.toFixed(1) : '--'}/${l.disk_data_total_gb !== undefined ? l.disk_data_total_gb.toFixed(1) : '--'}G`, l.disk_data_pct, barTone(l.disk_data_pct||0, 'bg-teal-500'))}
+          ${metricBlock('GPU', fmt(l.gpu_pct,'%'), `avg ${fmt(s.avg_gpu,'%')} · ${Math.round(l.gpu_mhz||0)} MHz`, l.gpu_pct, 'bg-violet-500')}
+          <div class="flex items-center justify-between rounded-lg bg-zinc-950/60 border border-zinc-800/80 px-3 py-1.5 text-xs num">
+            <span class="text-zinc-400 font-medium">Network</span>
+            <span class="font-mono text-[11.5px] text-zinc-300 space-x-2">
+              <span>↓ ${fmtNet(l.net_rx_kbps)}</span>
+              <span class="text-zinc-600">/</span>
+              <span>↑ ${fmtNet(l.net_tx_kbps)}</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Thermal Strip -->
+        <div class="grid grid-cols-4 gap-2">
+          <div class="rounded-lg bg-zinc-950/65 border border-zinc-800/80 px-2.5 py-1.5 flex flex-col">
+            <span class="text-[10.5px] text-zinc-500">NPU</span>
+            <span class="text-xs font-semibold font-mono num ${tempColorCls(l.temp_npu_c)}">${fmt(l.temp_npu_c,'°C')}</span>
+          </div>
+          <div class="rounded-lg bg-zinc-950/65 border border-zinc-800/80 px-2.5 py-1.5 flex flex-col">
+            <span class="text-[10.5px] text-zinc-500">CPU</span>
+            <span class="text-xs font-semibold font-mono num ${tempColorCls(l.temp_cpu_c)}">${fmt(l.temp_cpu_c,'°C')}</span>
+          </div>
+          <div class="rounded-lg bg-zinc-950/65 border border-zinc-800/80 px-2.5 py-1.5 flex flex-col">
+            <span class="text-[10.5px] text-zinc-500">GPU</span>
+            <span class="text-xs font-semibold font-mono num ${tempColorCls(l.temp_gpu_c)}">${fmt(l.temp_gpu_c,'°C')}</span>
+          </div>
+          <div class="rounded-lg bg-zinc-950/65 border border-zinc-800/80 px-2.5 py-1.5 flex flex-col">
+            <span class="text-[10.5px] text-zinc-500">DDR</span>
+            <span class="text-xs font-semibold font-mono num ${tempColorCls(l.temp_ddr_c)}">${fmt(l.temp_ddr_c,'°C')}</span>
+          </div>
+        </div>
+
+        <!-- Services / NPU Clients -->
+        <div class="flex flex-wrap gap-1.5 pt-0.5">${clients}${svcs}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+function drawChart(cfg, nodes, hoverX=null) {
+  const canvas = document.getElementById('ch-' + cfg.id);
+  const leg = document.getElementById('leg-' + cfg.id);
+  leg.innerHTML = nodes.map(n => {
+    const col = nodeColor(n);
+    return `<span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full" style="background:${col}"></span><span>${n.node_name.replace('Box ', '')}</span><span class="text-zinc-200 font-medium">${fmt(n.stats[cfg.statKey], cfg.unit)}</span></span>`;
+  }).join('');
+
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = canvas.clientWidth || 440;
+  const h = canvas.clientHeight || 185;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 38, padR = 10, padT = 10, padB = 22;
+  const pw = w - padL - padR, ph = h - padT - padB;
+
+  let minTs = Infinity, maxTs = -Infinity;
+  for (const n of nodes) {
+    for (const p of (n.series || [])) {
+      if (p.ts < minTs) minTs = p.ts;
+      if (p.ts > maxTs) maxTs = p.ts;
+    }
+  }
+  if (!Number.isFinite(minTs) || maxTs <= minTs) {
+    maxTs = Date.now() / 1000;
+    minTs = maxTs - 60;
+  }
+
+  // Crisp subtle horizontal gridlines
+  ctx.strokeStyle = 'rgba(63, 63, 70, 0.45)';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#71717a';
+  ctx.font = '10.5px ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'right';
+  const ySteps = 4;
+  for (let i = 0; i <= ySteps; i++) {
+    const frac = i / ySteps;
+    const y = Math.round(padT + ph * (1 - frac)) + 0.5;
+    const val = cfg.yMin + (cfg.yMax - cfg.yMin) * frac;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+    ctx.fillText(Math.round(val) + cfg.unit, padL - 6, y + 3.5);
+  }
+
+  ctx.textAlign = 'center';
+  for (let i = 0; i <= 3; i++) {
+    const frac = i / 3;
+    const x = padL + pw * frac;
+    const t = minTs + (maxTs - minTs) * frac;
+    ctx.fillText(fmtClock(t), x, h - 6);
+  }
+
+  // Plot clean area + crisp 1.75px line (no neon blur)
+  for (const n of nodes) {
+    const col = nodeColor(n);
+    const raw = (n.series || []).filter(p => p[cfg.key] !== null && p[cfg.key] !== undefined);
+    if (!raw.length) continue;
+    const coords = raw.map(p => ({
+      x: padL + ((p.ts - minTs) / (maxTs - minTs)) * pw,
+      y: padT + ph * (1 - (Math.max(cfg.yMin, Math.min(cfg.yMax, p[cfg.key])) - cfg.yMin) / (cfg.yMax - cfg.yMin)),
+    }));
+
+    if (coords.length >= 2) {
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + ph);
+      grad.addColorStop(0, hexAlpha(col, 0.14));
+      grad.addColorStop(1, hexAlpha(col, 0.0));
+      ctx.beginPath();
+      ctx.moveTo(coords[0].x, padT + ph);
+      ctx.lineTo(coords[0].x, coords[0].y);
+      for (let i = 1; i < coords.length; i++) ctx.lineTo(coords[i].x, coords[i].y);
+      ctx.lineTo(coords[coords.length - 1].x, padT + ph);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.75;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    coords.forEach((pt, idx) => { if (idx === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); });
+    ctx.stroke();
+
+    // Subtle dashed average baseline
+    const avg = n.stats[cfg.statKey];
+    if (avg !== null && avg !== undefined) {
+      const cy = padT + ph * (1 - (Math.max(cfg.yMin, Math.min(cfg.yMax, avg)) - cfg.yMin) / (cfg.yMax - cfg.yMin));
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.25;
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, cy); ctx.lineTo(padL + pw, cy); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Hover vertical guide line
+  if (hoverX !== null && hoverX >= padL && hoverX <= padL + pw) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(161, 161, 170, 0.45)';
+    ctx.setLineDash([2, 2]);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hoverX, padT); ctx.lineTo(hoverX, padT + ph); ctx.stroke();
+    ctx.restore();
+  }
+
+  chartMeta[cfg.id] = { cfg, nodes, minTs, maxTs, padL, padR, padT, padB, pw, ph, w, h };
+}
+
+function bindTooltips() {
+  for (const cfg of CHARTS) {
+    const canvas = document.getElementById('ch-' + cfg.id);
+    const tt = document.getElementById('tt-' + cfg.id);
+    canvas.addEventListener('mousemove', e => {
+      const m = chartMeta[cfg.id];
+      if (!m) return;
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      if (mx < m.padL || mx > m.padL + m.pw) {
+        tt.style.display = 'none';
+        drawChart(cfg, m.nodes, null);
+        return;
+      }
+      drawChart(cfg, m.nodes, mx);
+      const targetTs = m.minTs + ((mx - m.padL) / m.pw) * (m.maxTs - m.minTs);
+      const rows = [`<div class="text-[10.5px] font-mono text-zinc-400 mb-1 border-b border-zinc-800 pb-1">${fmtClock(targetTs)}</div>`];
+      for (const n of m.nodes) {
+        const pts = n.series || [];
+        if (!pts.length) continue;
+        let best = pts[0], bestD = Math.abs(pts[0].ts - targetTs);
+        for (const p of pts) {
+          const d = Math.abs(p.ts - targetTs);
+          if (d < bestD) { bestD = d; best = p; }
+        }
+        rows.push(`<div class="flex items-center justify-between gap-4 py-0.5"><span class="inline-flex items-center gap-1.5 text-zinc-300"><span class="w-2 h-2 rounded-full" style="background:${nodeColor(n)}"></span>${n.node_name}</span><span class="text-zinc-100 font-mono font-medium">${fmt(best[cfg.key], cfg.unit)}</span></div>`);
+      }
+      tt.innerHTML = rows.join('');
+      tt.style.display = 'block';
+      const tx = mx + 12 + tt.offsetWidth > m.w ? mx - tt.offsetWidth - 10 : mx + 12;
+      tt.style.left = Math.max(4, tx) + 'px';
+      tt.style.top = '10px';
+    });
+    canvas.addEventListener('mouseleave', () => {
+      tt.style.display = 'none';
+      const m = chartMeta[cfg.id];
+      if (m) drawChart(cfg, m.nodes, null);
+    });
+  }
+}
+
+function renderTable(nodes) {
+  document.getElementById('summaryBody').innerHTML = nodes.map(n => {
+    const l = n.latest || {};
+    const s = n.stats || {};
+    const col = nodeColor(n);
+    return `
+      <tr class="hover:bg-zinc-800/35 transition">
+        <td class="py-2.5 px-4 whitespace-nowrap">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full shrink-0" style="background:${col}"></span>
+            <span class="font-medium text-zinc-100">${n.node_name}</span>
+            <span class="text-[11px] font-mono text-zinc-500">${n.ip}</span>
+          </div>
+        </td>
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          <span class="text-[11px] px-2 py-0.5 rounded-md border ${n.online ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' : 'bg-rose-500/10 text-rose-400 border-rose-500/25'}">${n.online ? 'Online' : 'Offline'}</span>
+        </td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap text-zinc-400">${fmt(l.cpu_pct,'%')} / <span class="text-zinc-100 font-medium">${fmt(s.avg_cpu,'%')}</span></td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap text-zinc-400">${fmt(l.npu_pct,'%')} / <span class="text-zinc-100 font-medium">${fmt(s.avg_npu,'%')}</span> <span class="text-zinc-500">(${l.npu_irq_rate !== undefined ? l.npu_irq_rate.toFixed(1) : '--'})</span></td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap text-zinc-400">${fmt(l.gpu_pct,'%')} / <span class="text-zinc-100 font-medium">${fmt(s.avg_gpu,'%')}</span></td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap text-zinc-400">${fmt(l.ram_pct,'%')} / <span class="text-zinc-100 font-medium">${fmt(s.avg_ram,'%')}</span></td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap ${tempColorCls(s.max_temp_npu)}">${fmt(s.avg_temp_npu,'°C')} / <span class="font-medium">${fmt(s.max_temp_npu,'°C')}</span></td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap ${tempColorCls(s.max_temp_cpu)}">${fmt(s.avg_temp_cpu,'°C')} / <span class="font-medium">${fmt(s.max_temp_cpu,'°C')}</span></td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap text-zinc-300">${l.disk_data_used_gb !== undefined ? l.disk_data_used_gb.toFixed(1) : '--'}/${l.disk_data_total_gb !== undefined ? l.disk_data_total_gb.toFixed(1) : '--'}G <span class="text-zinc-500">(${fmt(l.disk_data_pct,'%')})</span></td>
+        <td class="py-2.5 px-4 text-right whitespace-nowrap font-mono text-zinc-300">↓${fmtNet(l.net_rx_kbps)} <span class="text-zinc-600">/</span> ↑${fmtNet(l.net_tx_kbps)}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+let gpu22Busy = false;
+
+async function gpu22Action(act) {
+  if (gpu22Busy) return;
+  gpu22Busy = true;
+  if (lastData) renderGpu22(lastData.cluster.gpu22);
+  try {
+    const r = await fetch(`/api/gpu22/${act}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const j = await r.json();
+    if (!j.ok) alert(`GPU .22 ${act} 失败: ${j.error || 'unknown'}`);
+  } catch (e) {
+    alert(`GPU .22 ${act} 异常: ${e}`);
+  } finally {
+    gpu22Busy = false;
+    refresh();
+  }
+}
+
+function renderGpu22(g) {
+  const el = document.getElementById('gpu22Panel');
+  if (!el) return;
+  if (!g || !g.reachable) {
+    el.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+          <div>
+            <div class="text-sm font-semibold text-zinc-200">Host .22 · RTX 5060 8GB DiT Consumer</div>
+            <div class="text-xs text-zinc-500">离线或未启动（当前仅 .17 NPU 消费）</div>
+          </div>
+        </div>
+        <span class="text-xs font-mono px-2.5 py-1 rounded-md bg-rose-500/10 text-rose-400 border border-rose-500/20">Offline</span>
+      </div>`;
+    return;
+  }
+  const loaded = !!g.loaded;
+  const gm = g.gpu_memory || {};
+  const alloc = Number(gm.allocated_mb || 0);
+  const tot = Number(gm.total_mb || 7708);
+  const vramPct = tot > 0 ? Math.min(100, alloc / tot * 100) : 0;
+  const cfg = g.config || {};
+  const fc = g.feed_consumer || {};
+  const badge = loaded
+    ? `<span class="text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Loaded · 参与 24h 消费 (${g.worker_state || 'idle'})</span>`
+    : `<span class="text-xs font-mono px-2.5 py-1 rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700">Unloaded · 已脱离消费</span>`;
+  const cfgText = loaded
+    ? `${cfg.variant || 'sdnq_int8'} · r=${cfg.resident ?? 8} · bs=${cfg.max_batch ?? 8} · TAE ${cfg.tae_device || 'gpu'} · compile=${cfg.compile ? 'on' : 'off'}`
+    : '显存已释放，Feed 自动忽略此消费者（仅 .17 NPU 运行）';
+  const genSub = fc && fc.session_generated
+    ? `本次已出图 ${fc.session_generated} 张` + (fc.last_s_per_img ? ` · ${fc.last_s_per_img.toFixed(2)}s/图` : '')
+    : (loaded ? '等待批次调度' : '未激活');
+
+  el.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="space-y-1 min-w-[260px]">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <span class="w-2.5 h-2.5 rounded-full ${loaded ? 'bg-emerald-400' : 'bg-zinc-500'}"></span>
+          <span class="text-sm font-semibold text-zinc-100">Host .22 · RTX 5060 8GB (Qwen-Image-2.1 INT8 + TAE)</span>
+          ${badge}
+        </div>
+        <div class="text-xs text-zinc-400 font-mono">${cfgText}</div>
+        <div class="text-[11px] text-zinc-500 num">队列: ${g.queued_jobs || 0} · ${genSub}${fc && fc.last_error ? ` · <span class="text-amber-400">${fc.last_error}</span>` : ''}</div>
+      </div>
+      <div class="flex items-center gap-4 flex-wrap">
+        <div class="w-48 space-y-1">
+          <div class="flex justify-between text-[11px] num">
+            <span class="text-zinc-400">VRAM</span>
+            <span class="text-zinc-200 font-mono">${alloc.toFixed(0)} / ${tot.toFixed(0)} MB</span>
+          </div>
+          <div class="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+            <div class="h-full rounded-full ${loaded ? 'bg-amber-400' : 'bg-zinc-600'}" style="width:${vramPct.toFixed(1)}%"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="gpu22Action('load')" ${gpu22Busy || loaded ? 'disabled' : ''}
+            class="text-xs font-medium px-3 py-1.5 rounded-lg border transition cursor-pointer ${gpu22Busy || loaded ? 'bg-zinc-900 border-zinc-800 text-zinc-600 cursor-not-allowed' : 'bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-300'}">
+            ${gpu22Busy && !loaded ? 'Loading…' : 'Load 模型'}
+          </button>
+          <button onclick="gpu22Action('unload')" ${gpu22Busy || !loaded ? 'disabled' : ''}
+            class="text-xs font-medium px-3 py-1.5 rounded-lg border transition cursor-pointer ${gpu22Busy || !loaded ? 'bg-zinc-900 border-zinc-800 text-zinc-600 cursor-not-allowed' : 'bg-rose-600/20 hover:bg-rose-600/35 border-rose-500/40 text-rose-300'}">
+            ${gpu22Busy && loaded ? 'Unloading…' : 'Unload 释放显存'}
+          </button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderAll(data) {
+  lastData = data;
+  document.getElementById('winBadge').textContent = `Window: ${data.cluster.window}`;
+  document.getElementById('subLine').textContent =
+    `${fmtClock(data.cluster.now)} · ${data.cluster.online_nodes}/${data.cluster.total_nodes} online` + (paused ? ' · paused' : ' · 3s interval');
+  document.getElementById('hubDot').className =
+    `w-2.5 h-2.5 rounded-full shrink-0 ${data.cluster.online_nodes === data.cluster.total_nodes ? 'bg-emerald-500' : 'bg-amber-500'}`;
+  renderKpis(data.cluster);
+  renderNodes(data.nodes);
+  renderGpu22(data.cluster.gpu22);
+  for (const cfg of CHARTS) drawChart(cfg, data.nodes);
+  renderTable(data.nodes);
+}
+
+async function refresh() {
+  if (paused) return;
+  try {
+    const r = await fetch(`/api/cluster?window=${encodeURIComponent(curWin)}`, { cache: 'no-store' });
+    const data = await r.json();
+    renderAll(data);
+  } catch (e) {
+    document.getElementById('subLine').textContent = '连接失败: ' + e;
+  }
+}
+
+document.querySelectorAll('.win-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.win-btn').forEach(b => b.classList.remove('win-active'));
+    btn.classList.add('win-active');
+    curWin = btn.dataset.win;
+    const wasPaused = paused;
+    paused = false;
+    refresh().then(() => { paused = wasPaused; });
+  });
+});
+
+document.getElementById('pauseBtn').addEventListener('click', () => {
+  paused = !paused;
+  document.getElementById('pauseBtn').textContent = paused ? '继续' : '暂停';
+  if (!paused) refresh();
+  else if (lastData) renderAll(lastData);
+});
+
+window.addEventListener('resize', () => {
+  if (lastData) for (const cfg of CHARTS) drawChart(cfg, lastData.nodes);
+});
+
+bindTooltips();
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

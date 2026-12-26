@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>SDXL 24h Feed 生成工坊</title>
+<title>Qwen-Image 24h Feed 生成工坊</title>
 <style>
   :root {
     --bg:#0b1120; --panel:#111827; --panel2:#162033; --border:#243249;
@@ -27,8 +27,8 @@
   button.danger{background:rgba(239,68,68,.14);border-color:rgba(239,68,68,.4);color:#fca5a5}
   button:disabled{opacity:.45;cursor:not-allowed}
   main{max-width:1400px;margin:0 auto;padding:18px 20px 40px;display:flex;flex-direction:column;gap:16px}
-  .stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-  @media(max-width:900px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .stats-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+  @media(max-width:1100px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
   @media(max-width:980px){.grid-2{grid-template-columns:1fr}}
   .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:16px}
@@ -60,19 +60,27 @@
   .task-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#0d1526;margin-bottom:8px}
   .task-item.active{border-color:var(--accent)}
   .chip{font-size:11px;padding:2px 7px;border-radius:6px;background:#0f172a;border:1px solid var(--border);color:var(--muted)}
+  .chip.act{cursor:pointer;transition:.15s} .chip.act:hover{border-color:var(--blue);color:#e0f2fe;background:#172554}
+  .refine-box{background:rgba(14,165,233,.07);border:1px solid rgba(56,189,248,.28);border-radius:10px;padding:11px 12px;margin-bottom:12px}
+  .chat-log{max-height:190px;overflow-y:auto;display:none;flex-direction:column;gap:7px;margin-bottom:9px;padding-right:4px}
+  .chat-log.has-msg{display:flex}
+  .msg-u{align-self:flex-end;max-width:88%;background:rgba(139,92,246,.22);border:1px solid rgba(139,92,246,.38);border-radius:9px 9px 2px 9px;padding:6px 10px;font-size:12.5px;color:#ede9fe}
+  .msg-a{align-self:flex-start;max-width:94%;background:rgba(15,23,42,.85);border:1px solid var(--border);border-radius:9px 9px 9px 2px;padding:7px 10px;font-size:12.5px;color:#dbeafe}
+  .msg-meta{margin-top:4px;display:flex;flex-wrap:wrap;gap:5px;font-size:11px;color:var(--muted)}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <h1>SDXL 24h Feed 生成工坊</h1>
+    <h1>Qwen-Image 24h Feed 生成工坊</h1>
     <span id="runPill" class="pill"><span class="dot"></span>检测中…</span>
     <span id="taskPill" class="pill">任务: -</span>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <button class="primary" id="btnToggle" onclick="toggleWorker()">启动 24h 生成</button>
     <a class="btn" href="/download/animit-remote.apk" download="animit-remote.apk">📱 下载 Android App</a>
-    <a class="btn" href="http://192.168.124.16:18080/" target="_blank">SDXL NPU 控制台</a>
+    <a class="btn" href="http://192.168.124.16:18080/" target="_blank">Qwen-Img 控制台</a>
+    <a class="btn" href="http://192.168.124.16:18099/" target="_blank">集群看板</a>
     <a class="btn" href="/api/marks/export.jsonl" target="_blank">导出 marks.jsonl</a>
   </div>
 </header>
@@ -98,6 +106,12 @@
       <div class="sub" id="stRateSub" style="margin-top:4px">-</div>
     </div>
     <div class="card">
+      <div class="sub">24h 精品率 (.9 VLM 质检)</div>
+      <div class="big" id="stKeep" style="color:#4ade80">-</div>
+      <div class="bar"><div id="stKeepBar" style="width:0%;background:linear-gradient(90deg,#10b981,#34d399)"></div></div>
+      <div class="sub" id="stKeepSub" style="margin-top:4px">-</div>
+    </div>
+    <div class="card">
       <div class="sub">Marked 精选 / /data 剩余</div>
       <div class="big" id="stMark">-</div>
       <div class="sub" id="stDisk" style="margin-top:4px">-</div>
@@ -110,7 +124,7 @@
       <div id="taskList" style="margin-bottom:12px"></div>
       <div style="background:linear-gradient(135deg,rgba(236,72,153,.10),rgba(139,92,246,.12));border:1px solid rgba(255,111,165,.30);border-radius:10px;padding:12px;margin-bottom:12px">
         <div class="field" style="margin-bottom:8px">
-          <label style="color:#f9a8d4;font-weight:600">一句话告诉 Agent 你想看什么（自动设计正交维度 + 固定原生 768×1344 + 避免冲突组合）</label>
+          <label style="color:#f9a8d4;font-weight:600">一句话告诉 Agent 你想看什么（自动设计正交维度 + 竖屏构图 + 避免冲突组合）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <input id="tTheme" type="text" style="flex:1;min-width:220px" placeholder="例如：我想看腿 / 雨夜赛博街头少女 / 复古胶片海边日落穿搭" />
             <button class="primary" id="btnExpand" onclick="expandTask()">✨ Agent 自动拆解并生成词库</button>
@@ -118,12 +132,34 @@
         </div>
         <div id="tRationaleBox" class="sub" style="display:none;color:#dbeafe;background:rgba(15,23,42,.55);border:1px solid rgba(56,189,248,.25);border-radius:8px;padding:7px 10px"></div>
       </div>
+      <div class="refine-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;flex-wrap:wrap">
+          <span style="font-size:12px;color:#7dd3fc;font-weight:600">💬 Agent 多轮交互微调（基于下方当前词库继续拆分、扩容、删改，支持与手动编辑混用）</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" id="btnUndoRefine" style="padding:3px 9px;font-size:11.5px;display:none" onclick="undoRefine()">↩ 撤销上一步</button>
+            <button type="button" id="btnClearChat" style="padding:3px 9px;font-size:11.5px;display:none" onclick="clearRefineChat()">清空对话</button>
+          </div>
+        </div>
+        <div id="refineChat" class="chat-log"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="tRefineInput" type="text" style="flex:1;min-width:220px" placeholder="告诉 Agent 怎么改：如「把 [setting] 拆成室内场景和天气光线」「给每个维度再加 8 个元素」「去掉高跟鞋」" onkeydown="if(event.key==='Enter'){event.preventDefault();refineTask();}" />
+          <button type="button" class="blue" id="btnRefine" onclick="refineTask()">💬 发送微调</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
+          <span class="chip act" onclick="quickRefine('检查当前维度，把语义较宽或可独立自由组合的类别拆分成多个正交子维度，确保拆完后任意组合不冲突')">🔀 拆分维度</span>
+          <span class="chip act" onclick="quickRefine('保留现有全部优质词条，给每个维度补充约 6 到 8 条更有创意、视觉差异更大且不重复的新英文短语')">➕ 全维度扩容</span>
+          <span class="chip act" onclick="quickRefine('审计当前所有维度与词条，去除重复项并改写可能互相冲突或画面违和的组合，提升整体高级感')">🧹 查重与去冲突</span>
+          <span class="chip act" onclick="quickRefine('新增或强化机位景别、自然光影与胶片质感相关维度，让竖屏人像构图更出片')">📸 强化光影构图</span>
+        </div>
+      </div>
       <div class="row-2">
         <div class="field"><label>任务名</label><input id="tName" type="text" placeholder="Agent 自动生成，也可手动改" /></div>
-        <div class="field"><label>模型（Remote Feed 固定原生 768×1344）</label>
+        <div class="field"><label>NPU 预设（.17 DiT；.22 GPU 独立跑 544×960）</label>
           <select id="tModel">
-            <option value="dmd2_sdxl_4step_768x1344">DMD2 4-step 原生 9:16 (768×1344)</option>
-            <option value="intorealismUltra_v10_768x1344">IntoRealism v10 原生 9:16 (768×1344)</option>
+            <option value="qwen_image_2_1_turbo_5step_512x896">Qwen-Image-2.1-Turbo 5-step (512×896 推荐)</option>
+            <option value="qwen_image_2_1_turbo_4step_512x896">Qwen-Image-2.1-Turbo 4-step (512×896 极速)</option>
+            <option value="qwen_image_2_1_turbo_6step_512x896">Qwen-Image-2.1-Turbo 6-step (512×896 高质)</option>
+            <option value="qwen_image_2_1_turbo_5step_768x1344">Qwen-Image-2.1-Turbo 5-step (768×1344 1MP)</option>
           </select>
         </div>
       </div>
@@ -132,7 +168,7 @@
           <div class="row-2"><input id="eDims" type="number" value="" placeholder="自动(5-7)" min="4" max="10"/><input id="eVals" type="number" value="" placeholder="自动(10-14)" min="6" max="25"/></div>
         </div>
         <div class="field"><label>输出画幅</label>
-          <div style="display:flex;align-items:center;height:36px"><span class="pill ok"><span class="dot"></span>固定原生 9:16 (768×1344)，不再由模型自由选择比例</span></div>
+          <div style="display:flex;align-items:center;height:36px"><span class="pill ok"><span class="dot"></span>竖屏混合：.17 NPU 512×896 · .22 GPU 544×960</span></div>
         </div>
       </div>
       <div class="row-2">
@@ -184,6 +220,16 @@
         <div class="field"><label>Product WebP 缓冲上限 (GB)</label><input id="prMaxGb" type="number" step="0.5" value="2" /></div>
         <div class="field"><label>WebP 质量 (20-98)</label><input id="prQ" type="number" min="20" max="98" value="82" /></div>
       </div>
+      <hr style="border:0;border-top:1px solid var(--border);margin:14px 0"/>
+      <div class="row-3">
+        <div class="field"><label>手机同步策略</label>
+          <label style="display:flex;align-items:center;gap:6px;height:36px;color:#86efac;cursor:pointer">
+            <input id="crOnlyKeep" type="checkbox" style="width:auto"/> 仅同步精品给手机
+          </label>
+        </div>
+        <div class="field"><label>精品门槛 keep_score (0.3-0.85)</label><input id="crKeepTh" type="number" step="0.05" min="0.1" max="0.95" value="0.50" /></div>
+        <div class="field"><label>畸形拦截 fused_c (0.1-0.5)</label><input id="crRejC" type="number" step="0.01" min="0.05" max="0.9" value="0.175" /></div>
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
         <button class="blue" onclick="saveConfig()">保存配置</button>
         <button onclick="testHF()">测试 HF 连通</button>
@@ -196,7 +242,8 @@
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
       <div class="tabs">
-        <button class="tab active" id="tabLatest" onclick="switchTab('latest')">最新生成 (Product WebP)</button>
+        <button class="tab active" id="tabLatest" onclick="switchTab('latest')">★ 精品同步流 (手机可见)</button>
+        <button class="tab" id="tabAll" onclick="switchTab('all')">全部未拦截 (含普通)</button>
         <button class="tab" id="tabMarked" onclick="switchTab('marked')">♥ Marked 精选（含 HF 分片坐标）</button>
       </div>
       <button onclick="loadGallery()">刷新图库</button>
@@ -258,10 +305,20 @@ async function fetchStatus() {
   document.getElementById('stPngSub').textContent = `已归档 HF: ${d.archived_count} · ${d.hf_configured ? 'HF 已配置' : 'HF 未配置（上限 ' + d.local_png_max_gb + 'GB）'}`;
 
   document.getElementById('stRate').textContent = `${d.imgs_per_min} 张/分`;
-  document.getElementById('stRateSub').textContent = `本轮累计 ${d.session_generated} 张${d.last_error ? ' · 错误: ' + d.last_error.slice(0,40) : ''}`;
+  const g22 = d.gpu22 || {};
+  const g22Txt = g22.active ? `.22 GPU (${g22.last_s_per_img ? g22.last_s_per_img+'s/图' : '运行中'}) + .17 NPU` : '仅 .17 NPU';
+  document.getElementById('stRateSub').textContent = `本轮 ${d.session_generated} 张 · ${g22Txt}${d.last_error ? ' · 错误: ' + d.last_error.slice(0,36) : ''}`;
 
   document.getElementById('stMark').textContent = `${d.marked_count} 张`;
   document.getElementById('stDisk').textContent = `/data 剩余 ${d.disk_data.free_gb} GB / ${d.disk_data.total_gb} GB`;
+
+  const cr = d.critic || {};
+  const kr = cr.keeper_rate_24h ?? 0;
+  document.getElementById('stKeep').textContent = cr.scored_24h ? `${kr.toFixed(1)}%` : '-';
+  document.getElementById('stKeepBar').style.width = Math.min(100, kr).toFixed(1) + '%';
+  document.getElementById('stKeepSub').textContent = cr.scored_24h
+    ? `精品 ${cr.keeper_24h} · 普通 ${cr.ok_24h} · 拦截 ${cr.reject_24h} (${(cr.reject_rate_24h||0).toFixed(1)}%) · 均分 ${(cr.avg_keep_24h||0).toFixed(2)} | ${cr.feed_only_keepers ? '手机仅推精品 ≥' + cr.keeper_min_score : '推送全部'}`
+    : '等待 .9 质检打分...';
 
   const sb = document.getElementById('shardBox');
   if (d.recent_shards && d.recent_shards.length) {
@@ -283,6 +340,10 @@ async function fetchConfig() {
   document.getElementById('hfPngGb').value = c.hf.local_png_max_gb || 10;
   document.getElementById('prMaxGb').value = (c.product.max_bytes / 1073741824).toFixed(1);
   document.getElementById('prQ').value = c.product.webp_quality || 82;
+  const cr = c.critic || {};
+  document.getElementById('crOnlyKeep').checked = cr.feed_only_keepers !== false;
+  document.getElementById('crKeepTh').value = cr.keeper_min_score ?? 0.50;
+  document.getElementById('crRejC').value = cr.reject_fused_c ?? 0.175;
 }
 
 async function saveConfig() {
@@ -303,6 +364,11 @@ async function saveConfig() {
     product: {
       max_bytes: Math.round(Number(document.getElementById('prMaxGb').value) * 1073741824),
       webp_quality: Number(document.getElementById('prQ').value),
+    },
+    critic: {
+      feed_only_keepers: document.getElementById('crOnlyKeep').checked,
+      keeper_min_score: Number(document.getElementById('crKeepTh').value),
+      reject_fused_c: Number(document.getElementById('crRejC').value),
     }
   };
   const r = await fetch('/api/config', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -333,7 +399,7 @@ async function fetchTasks() {
     <div class="task-item ${t.active ? 'active' : ''}">
       <div>
         <strong>${t.name}</strong> ${t.active ? '<span class="chip" style="color:#86efac">运行目标</span>' : ''}
-        <div class="sub">${t.model} · ${(t.aspect_ratios||[]).join('/')} · ${t.total_combinations.toLocaleString()} 种组合</div>
+        <div class="sub">${shortModelLabel(t.model)} · 竖屏混合 (512×896 / 544×960) · ${t.total_combinations.toLocaleString()} 种组合</div>
       </div>
       <div style="display:flex;gap:6px">
         <button onclick="loadTaskForm(${t.id})">编辑</button>
@@ -404,10 +470,143 @@ async function previewPrompts() {
   renderPreviewPrompts(d.prompts || []);
 }
 
+const QWEN_MODELS = [
+  'qwen_image_2_1_turbo_5step_512x896',
+  'qwen_image_2_1_turbo_4step_512x896',
+  'qwen_image_2_1_turbo_6step_512x896',
+  'qwen_image_2_1_turbo_5step_768x1344',
+];
 function normFeedModel(m) {
-  return String(m || '').toLowerCase().startsWith('intorealism')
-    ? 'intorealismUltra_v10_768x1344'
-    : 'dmd2_sdxl_4step_768x1344';
+  const s = String(m || '').trim();
+  return QWEN_MODELS.includes(s) ? s : 'qwen_image_2_1_turbo_5step_512x896';
+}
+function shortModelLabel(m) {
+  const s = normFeedModel(m);
+  return s.replace('qwen_image_2_1_turbo_', 'Qwen2.1-Turbo ');
+}
+
+let refineHistory = [];
+let refineUndoStack = [];
+
+function escHtml(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function snapshotDraft() {
+  return {
+    name: document.getElementById('tName').value,
+    prefix: document.getElementById('tPrefix').value,
+    suffix: document.getElementById('tSuffix').value,
+    dimsText: document.getElementById('tDimsText').value,
+    rationale: document.getElementById('tRationaleBox').textContent.replace(/^Agent 拆解说明：/, '').trim(),
+  };
+}
+
+function updateRefineControls() {
+  const ub = document.getElementById('btnUndoRefine');
+  const cb = document.getElementById('btnClearChat');
+  ub.style.display = refineUndoStack.length ? 'inline-block' : 'none';
+  ub.textContent = `↩ 撤销上一步 (${refineUndoStack.length})`;
+  cb.style.display = refineHistory.length ? 'inline-block' : 'none';
+}
+
+function renderRefineChat() {
+  const box = document.getElementById('refineChat');
+  if (!refineHistory.length) {
+    box.className = 'chat-log';
+    box.innerHTML = '';
+    updateRefineControls();
+    return;
+  }
+  box.className = 'chat-log has-msg';
+  box.innerHTML = refineHistory.map(h => {
+    const df = h.diff || {};
+    const chips = [];
+    if (df.dims_after != null) chips.push(`维度 ${df.dims_before}→${df.dims_after}`);
+    if (df.vals_after != null) chips.push(`词条 ${df.vals_before}→${df.vals_after}`);
+    if (df.added_dims && df.added_dims.length) chips.push(`+维度: ${df.added_dims.join(', ')}`);
+    if (df.removed_dims && df.removed_dims.length) chips.push(`-维度: ${df.removed_dims.join(', ')}`);
+    if (h.elapsed_s) chips.push(`${h.elapsed_s}s`);
+    return `
+      <div class="msg-u">${escHtml(h.instruction)}</div>
+      <div class="msg-a">
+        <div>${escHtml(h.changes)}</div>
+        <div class="msg-meta">${chips.map(c => `<span class="chip">${escHtml(c)}</span>`).join('')}</div>
+      </div>`;
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+  updateRefineControls();
+}
+
+function clearRefineChat() {
+  refineHistory = [];
+  renderRefineChat();
+}
+
+function undoRefine() {
+  if (!refineUndoStack.length) return;
+  const prev = refineUndoStack.pop();
+  document.getElementById('tName').value = prev.name;
+  document.getElementById('tPrefix').value = prev.prefix;
+  document.getElementById('tSuffix').value = prev.suffix;
+  document.getElementById('tDimsText').value = prev.dimsText;
+  setRationale(prev.rationale);
+  updateCombos();
+  if (prev.dimsText.trim()) previewPrompts();
+  updateRefineControls();
+  banner('已撤销上一步 Agent 修改（别忘了如需生效请点保存任务）', 'ok');
+}
+
+function quickRefine(text) {
+  document.getElementById('tRefineInput').value = text;
+  refineTask();
+}
+
+async function refineTask() {
+  const inp = document.getElementById('tRefineInput');
+  const instruction = inp.value.trim();
+  const dimsText = document.getElementById('tDimsText').value.trim();
+  if (!instruction) { banner('请输入你想让 Agent 怎么微调词库', 'err'); return; }
+  if (!dimsText) { banner('当前词库为空，请先用上方「Agent 自动拆解」或选择一个任务', 'err'); return; }
+  const btn = document.getElementById('btnRefine');
+  btn.disabled = true; inp.disabled = true;
+  banner('Agent 正在根据你的意见精修词库（保持正交无冲突）…');
+  try {
+    const prev = snapshotDraft();
+    const r = await fetch('/api/refine', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        instruction,
+        task_name: prev.name.trim(),
+        theme: document.getElementById('tTheme').value.trim(),
+        prompt_prefix: prev.prefix.trim(),
+        prompt_suffix: prev.suffix.trim(),
+        dimensions_text: dimsText,
+        history: refineHistory.map(x => ({instruction: x.instruction, changes: x.changes})),
+      })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '微调失败');
+    refineUndoStack.push(prev);
+    if (refineUndoStack.length > 15) refineUndoStack.shift();
+    if (d.task_name) document.getElementById('tName').value = d.task_name;
+    if (d.prompt_prefix) document.getElementById('tPrefix').value = d.prompt_prefix;
+    if (d.prompt_suffix) document.getElementById('tSuffix').value = d.prompt_suffix;
+    document.getElementById('tDimsText').value = d.plaintext || '';
+    if (d.rationale) setRationale(d.rationale);
+    updateCombos();
+    renderPreviewPrompts(d.sample_prompts || []);
+    refineHistory.push({ instruction, changes: d.changes || '已完成微调', diff: d.diff || {}, elapsed_s: d.elapsed_s });
+    renderRefineChat();
+    inp.value = '';
+    const df = d.diff || {};
+    banner(`Agent 微调完成（${d.model_used}，${d.elapsed_s}s）：维度 ${df.dims_before}→${df.dims_after}，词条 ${df.vals_before}→${df.vals_after}，组合 ≈ ${d.total_combinations.toLocaleString()} 种。满意后点下方保存生效！`, 'ok');
+  } catch (e) {
+    banner('Agent 微调失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false; inp.disabled = false;
+    inp.focus();
+  }
 }
 
 function loadTaskForm(id) {
@@ -420,6 +619,9 @@ function loadTaskForm(id) {
   document.getElementById('tSuffix').value = t.prompt_suffix || '';
   document.getElementById('tDimsText').value = t.dimensions_text || '';
   setRationale(t.rationale || '');
+  refineHistory = [];
+  refineUndoStack = [];
+  renderRefineChat();
   updateCombos();
   if (t.dimensions_text) previewPrompts();
 }
@@ -434,7 +636,7 @@ async function expandTask() {
   const theme = document.getElementById('tTheme').value.trim();
   if (!theme) { banner('请先用一句话告诉 Agent 你想看什么', 'err'); return; }
   const btn = document.getElementById('btnExpand'); btn.disabled = true;
-  banner('Agent 正在思考正交视觉维度并生成无冲突词库（固定 9:16 768×1344）…');
+  banner('Agent 正在思考正交视觉维度并生成无冲突词库（竖屏双端混合 512×896 / 544×960）…');
   try {
     const payload = { theme };
     const nd = document.getElementById('eDims').value.trim();
@@ -447,6 +649,10 @@ async function expandTask() {
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '拆解失败');
+    if (document.getElementById('tDimsText').value.trim()) {
+      refineUndoStack.push(snapshotDraft());
+      updateRefineControls();
+    }
     if (d.task_name) document.getElementById('tName').value = d.task_name;
     setRationale(d.rationale || '');
     document.getElementById('tPrefix').value = d.prompt_prefix || '';
@@ -454,7 +660,7 @@ async function expandTask() {
     document.getElementById('tDimsText').value = d.plaintext || '';
     updateCombos();
     renderPreviewPrompts(d.sample_prompts || []);
-    banner(`Agent 拆解完成（${d.model_used}，${d.elapsed_s}s）：${(d.dimensions||[]).length} 个正交维度，共 ${d.total_combinations.toLocaleString()} 种组合，画幅固定 9:16 (768×1344)。`, 'ok');
+    banner(`Agent 拆解完成（${d.model_used}，${d.elapsed_s}s）：${(d.dimensions||[]).length} 个正交维度，共 ${d.total_combinations.toLocaleString()} 种组合，竖屏混合画幅（.17 512×896 / .22 544×960）。`, 'ok');
   } catch (e) { banner('拆解失败：' + e.message, 'err'); }
   finally { btn.disabled = false; }
 }
@@ -463,7 +669,7 @@ async function saveTask(asNew) {
   const dimsText = document.getElementById('tDimsText').value.trim();
   if (!dimsText) { banner('请填写至少一个属性维度', 'err'); return; }
   const model = normFeedModel(document.getElementById('tModel').value);
-  const isDmd2 = model.startsWith('dmd2_');
+  const steps = model.includes('4step') ? 4 : (model.includes('6step') ? 6 : 5);
   const ratText = document.getElementById('tRationaleBox').textContent.replace(/^Agent 拆解说明：/, '').trim();
   const payload = {
     name: document.getElementById('tName').value.trim() || 'Feed Task',
@@ -472,10 +678,10 @@ async function saveTask(asNew) {
     prompt_prefix: document.getElementById('tPrefix').value.trim(),
     prompt_suffix: document.getElementById('tSuffix').value.trim(),
     aspect_ratios: ['9:16'], model,
-    steps: isDmd2 ? 4 : 8,
-    cfg: isDmd2 ? 1.0 : 1.5,
-    scheduler: isDmd2 ? 'lcm' : 'euler_a',
-    negative_prompt: isDmd2 ? '' : 'blurry, low quality, deformed, watermark',
+    steps,
+    cfg: 1.0,
+    scheduler: 'euler',
+    negative_prompt: '',
     dimensions_text: dimsText,
     active: asNew,
   };
@@ -498,6 +704,7 @@ async function toggleWorker() {
 function switchTab(t) {
   curTab = t;
   document.getElementById('tabLatest').classList.toggle('active', t==='latest');
+  document.getElementById('tabAll').classList.toggle('active', t==='all');
   document.getElementById('tabMarked').classList.toggle('active', t==='marked');
   loadGallery();
 }
@@ -508,18 +715,22 @@ async function toggleMark(id, next) {
 }
 
 async function loadGallery() {
-  const url = curTab === 'latest' ? '/api/feed/manifest?limit=48&order=desc' : '/api/marks?limit=100';
+  const url = curTab === 'latest'
+    ? '/api/feed/manifest?limit=48&order=desc'
+    : (curTab === 'all' ? '/api/feed/manifest?limit=48&order=desc&all_grades=1' : '/api/marks?limit=100');
   const d = await (await fetch(url)).json();
   const g = document.getElementById('gallery');
   if (!d.items || !d.items.length) { g.innerHTML = '<div class="sub">暂无图片</div>'; return; }
   g.innerHTML = d.items.map(it => {
     const imgSrc = it.webp_url || it.png_url || '';
     const hf = it.hf_shard ? `<div class="sub">HF: ${it.hf_repo}/${it.hf_shard} :: ${it.hf_member}</div>` : `<div class="sub">${it.archive_state}</div>`;
+    const cr = it.critic;
+    const badge = cr ? `<span class="chip" style="margin-left:4px;color:${cr.keep_score >= (d.keeper_min_score||0.5) ? '#4ade80' : '#94a3b8'}">★ ${Number(cr.keep_score||0).toFixed(2)}</span>` : '';
     return `<div class="tile">
       ${imgSrc ? `<img src="${imgSrc}" loading="lazy"/>` : `<div style="aspect-ratio:3/4;display:flex;align-items:center;justify-content:center;color:#8da0bd;font-size:12px">已从本地缓存轮换</div>`}
       <button class="heart ${it.marked ? 'on' : ''}" onclick="toggleMark('${it.id}', ${!it.marked})">${it.marked ? '♥' : '♡'}</button>
       <div class="meta">
-        <div>#${it.seq} · ${it.width}×${it.height} · ${fmtBytes(it.webp_bytes)}</div>
+        <div>#${it.seq} · ${it.width||'?'}×${it.height||'?'} · ${String(it.model||'').includes('gpu22') ? 'GPU' : (String(it.model||'').includes('qwen') ? 'NPU' : 'SDXL')} · ${fmtBytes(it.webp_bytes)}${badge}</div>
         <div class="prompt" title="${it.prompt.replace(/"/g,'&quot;')}">${it.prompt}</div>
         ${hf}
       </div>

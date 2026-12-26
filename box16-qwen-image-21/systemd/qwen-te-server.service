@@ -1,0 +1,14 @@
+[Unit]
+Description=Qwen3-VL-8B Shared Batched Text Feature Service on Dual-HTP0 (:18082)
+After=network.target qwen-te-rpc.service
+Requires=qwen-te-rpc.service
+
+[Service]
+Type=simple
+ExecStart=/data/qwen_image_21/start_te_server.sh
+Restart=always
+RestartSec=5
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

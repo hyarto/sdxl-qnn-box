@@ -1,0 +1,20 @@
+[Unit]
+Description=Qwen-Image-2.1 Dual-Box Tik-Tok Proxy & Batched TE Coordinator (:18080 -> .16:18082 + .17:18081)
+After=network.target qwen-te-server.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/qwen_image_21
+ExecStart=/usr/bin/python3 -u /data/qwen_image_21/qwen_proxy.py
+Environment="PROXY_HOST=0.0.0.0"
+Environment="PROXY_PORT=18080"
+Environment="TE_URL=http://127.0.0.1:18082"
+Environment="DIT_URL=http://192.168.124.17:18081"
+Environment="TE_BATCH_MAX=4"
+Environment="TE_BATCH_WINDOW_S=0.15"
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

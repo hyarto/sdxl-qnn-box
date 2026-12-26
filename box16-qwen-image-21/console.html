@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Qwen-Image-2.1 Studio · Box .16 / .17</title>
+<style>
+  :root {
+    --bg: #09090b;
+    --card: #111115;
+    --card2: #18181d;
+    --border: #27272a;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --dim: #71717a;
+    --accent: #38bdf8;
+    --accent2: #0284c7;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  a { color: inherit; text-decoration: none; }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(9,9,11,0.88);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .hdr-inner {
+    max-width: 1360px; margin: 0 auto; padding: 12px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .dot.off { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
+  .brand span { font-size: 12px; color: var(--dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .nav-links { display: flex; align-items: center; gap: 6px; }
+  .nav-links a {
+    font-size: 12px; color: var(--muted); padding: 5px 10px;
+    border-radius: 6px; border: 1px solid transparent; transition: .15s;
+  }
+  .nav-links a:hover { color: var(--text); background: var(--card2); border-color: var(--border); }
+
+  main { max-width: 1360px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+  }
+  .stat-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .stat-title { font-size: 12px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: 0.4px; }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 99px; font-weight: 500;
+    background: rgba(52,211,153,0.12); color: var(--green); border: 1px solid rgba(52,211,153,0.28);
+  }
+  .badge.off { background: rgba(248,113,113,0.12); color: var(--red); border-color: rgba(248,113,113,0.28); }
+  .badge.idle { background: rgba(251,191,36,0.12); color: var(--amber); border-color: rgba(251,191,36,0.28); }
+  .stat-val { font-size: 20px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .stat-sub { font-size: 12px; color: var(--dim); margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .section-title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
+
+  .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
+  .preset-card {
+    background: var(--card2); border: 1px solid var(--border); border-radius: 10px; padding: 13px 14px;
+    cursor: pointer; transition: .15s; display: flex; flex-direction: column; gap: 6px;
+  }
+  .preset-card:hover { border-color: #3f3f46; background: #1d1d23; }
+  .preset-card.active { border-color: var(--accent); background: rgba(56,189,248,0.07); }
+  .preset-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .preset-name { font-size: 13px; font-weight: 600; }
+  .preset-id { font-size: 11px; color: var(--dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag {
+    font-size: 11px; color: var(--muted); background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 7px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .workspace { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 16px; align-items: start; }
+  @media (max-width: 920px) { .workspace { grid-template-columns: 1fr; } }
+
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  textarea, input, select {
+    width: 100%; background: #0c0c10; color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    font-size: 13px; font-family: inherit; outline: none; transition: .15s;
+  }
+  textarea:focus, input:focus, select:focus { border-color: var(--accent); }
+  textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
+
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 14px; }
+  .chip {
+    font-size: 11.5px; color: var(--muted); background: var(--card2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px;
+    cursor: pointer; transition: .15s;
+  }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .seed-row { display: flex; gap: 6px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    background: var(--accent2); color: #fff; border: none; border-radius: 8px;
+    padding: 10px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: .15s;
+  }
+  .btn:hover:not(:disabled) { background: #0369a1; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-ghost {
+    background: var(--card2); color: var(--muted); border: 1px solid var(--border); padding: 8px 12px; font-weight: 500;
+  }
+  .btn-ghost:hover:not(:disabled) { color: var(--text); border-color: #52525b; background: #222228; }
+  .btn-full { width: 100%; margin-top: 6px; padding: 11px; }
+
+  .preview-box {
+    min-height: 420px; border: 1px dashed var(--border); border-radius: 10px;
+    background: #0c0c10; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; position: relative; padding: 12px;
+  }
+  .preview-box img { max-width: 100%; max-height: 640px; border-radius: 8px; display: block; object-fit: contain; }
+  .placeholder { color: var(--dim); font-size: 13px; text-align: center; padding: 24px; }
+  .meta-bar {
+    margin-top: 10px; display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .err-box {
+    margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 12px;
+    background: rgba(248,113,113,0.1); border: 1px solid rgba(248,113,113,0.3); color: var(--red);
+    display: none;
+  }
+  .history-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-top: 14px; }
+  .hist-item {
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: pointer;
+    background: #0c0c10; position: relative; aspect-ratio: 9 / 14;
+  }
+  .hist-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hist-cap {
+    position: absolute; bottom: 0; left: 0; right: 0; padding: 3px 5px;
+    font-size: 10px; background: rgba(0,0,0,0.72); color: #e4e4e7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .spinner {
+    width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.25);
+    border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <div class="hdr-inner">
+    <div class="brand">
+      <div class="dot" id="mainDot"></div>
+      <h1>Qwen-Image-2.1 Studio</h1>
+      <span>192.168.124.16:18080</span>
+    </div>
+    <div class="nav-links">
+      <a href="http://192.168.124.16:18099" target="_blank">Dashboard</a>
+      <a href="http://192.168.124.16:18090" target="_blank">24h Feed</a>
+      <a href="http://192.168.124.22:18210/docs" target="_blank">.22 GPU API</a>
+      <a href="/api/status" target="_blank">/api/status</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- Service Status Cards -->
+  <section class="status-grid">
+    <div class="card">
+      <div class="stat-top">
+        <span class="stat-title">Box .16 · Text Encoder</span>
+        <span class="badge" id="teBadge">检查中</span>
+      </div>
+      <div class="stat-val" id="teVal">—</div>
+      <div class="stat-sub" id="teSub">Qwen3-VL-8B Q3_K_S · Dual-HTP0</div>
+    </div>
+    <div class="card">
+      <div class="stat-top">
+        <span class="stat-title">Box .17 · NPU DiT + TAE</span>
+        <span class="badge" id="ditBadge">检查中</span>
+      </div>
+      <div class="stat-val" id="ditVal">—</div>
+      <div class="stat-sub" id="ditSub">Qwen-Image-2.1 7B Q4_K_M · Triple-HTP0</div>
+    </div>
+    <div class="card">
+      <div class="stat-top">
+        <span class="stat-title">Host .22 · RTX 5060 GPU</span>
+        <span class="badge idle" id="gpuBadge">检查中</span>
+      </div>
+      <div class="stat-val" id="gpuVal">—</div>
+      <div class="stat-sub" id="gpuSub">SDNQ INT8 B=8 + GPU TAEQI2.1</div>
+    </div>
+    <div class="card">
+      <div class="stat-top">
+        <span class="stat-title">Proxy 累计出图</span>
+        <span class="badge" id="proxyBadge">Online</span>
+      </div>
+      <div class="stat-val" id="genCount">0</div>
+      <div class="stat-sub" id="genSub">TE Batches: 0 · Prompts: 0</div>
+    </div>
+  </section>
+
+  <!-- Active Preset Switcher -->
+  <section class="card">
+    <div class="section-title">
+      <span>模型预设（点击立即切换 .16 Proxy 默认预设）</span>
+      <span id="activeModelText" style="font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--accent);"></span>
+    </div>
+    <div class="preset-grid" id="presetGrid"></div>
+  </section>
+
+  <!-- Interactive Generation Playground -->
+  <section class="workspace">
+    <div class="card">
+      <div class="section-title">
+        <span>在线生图测试（走 .16 TE → .17 NPU DiT）</span>
+        <span style="font-size: 11px; color: var(--dim);">与 24h Feed 共享队列，出图约 26s</span>
+      </div>
+
+      <label for="promptInput">Prompt（支持中英文）</label>
+      <textarea id="promptInput">a photorealistic red panda sitting in a snowy pine forest, golden hour sunlight, shallow depth of field, ultra detailed, 8k photography</textarea>
+
+      <div class="chips">
+        <span class="chip" data-p="a photorealistic red panda sitting in a snowy pine forest, golden hour sunlight, shallow depth of field, ultra detailed, 8k photography">红熊猫雪林</span>
+        <span class="chip" data-p="cyberpunk Tokyo alley at night in heavy rain, glowing neon kanji signs reflected on wet asphalt, cinematic 35mm film photography">赛博东京雨夜</span>
+        <span class="chip" data-p="candid editorial street fashion portrait in a sunlit Parisian cafe, crisp natural light, Leica M11 50mm f/1.4, realistic skin texture">咖啡馆人像</span>
+        <span class="chip" data-p="一只穿着宇航服的橘猫站在月球表面，背景是蔚蓝的地球，电影级写实摄影，高细节">月球宇航橘猫</span>
+      </div>
+
+      <div class="form-row">
+        <div>
+          <label for="sizeSelect">分辨率（32 的倍数）</label>
+          <select id="sizeSelect">
+            <option value="512x896" selected>9:16 标准 (512×896 · ~26s)</option>
+            <option value="768x1344">9:16 高清 (768×1344 · 1MP)</option>
+            <option value="768x768">1:1 方形 (768×768)</option>
+            <option value="640x832">3:4 竖版 (640×832)</option>
+            <option value="832x640">4:3 横版 (832×640)</option>
+            <option value="896x512">16:9 横版 (896×512)</option>
+          </select>
+        </div>
+        <div>
+          <label for="seedInput">Seed（留空随机）</label>
+          <div class="seed-row">
+            <input id="seedInput" type="number" placeholder="随机">
+            <button type="button" class="btn btn-ghost" id="randSeedBtn" title="随机 Seed">🎲</button>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-full" id="genBtn">开始生成</button>
+      <div class="err-box" id="errBox"></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">
+        <span>生成预览</span>
+        <button type="button" class="btn btn-ghost" id="dlBtn" style="padding:4px 10px;font-size:11.5px;display:none;">下载 PNG</button>
+      </div>
+      <div class="preview-box" id="previewBox">
+        <div class="placeholder">点击左侧「开始生成」测试 Qwen-Image-2.1 双盒 NPU 流水线</div>
+      </div>
+      <div class="meta-bar" id="metaBar"></div>
+      <div class="history-grid" id="histGrid"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+let models = [];
+let activeModel = "";
+let currentDataUrl = "";
+let currentFilename = "qwen_image.png";
+const historyList = [];
+
+async function fetchStatus() {
+  try {
+    const [stRes, bkRes] = await Promise.all([
+      fetch("/api/status").then(r => r.json()),
+      fetch("/api/backends").then(r => r.json()).catch(() => ({}))
+    ]);
+    document.getElementById("mainDot").className = "dot";
+    document.getElementById("proxyBadge").textContent = "Online";
+    document.getElementById("proxyBadge").className = "badge";
+    activeModel = stRes.active_model || activeModel;
+    document.getElementById("activeModelText").textContent = activeModel;
+
+    const s = stRes.stats || {};
+    document.getElementById("genCount").textContent = (s.generated ?? 0).toLocaleString();
+    document.getElementById("genSub").textContent =
+      `TE Batches: ${s.te_batches ?? 0} · Prompts: ${s.te_prompts ?? 0}`;
+    document.getElementById("teVal").textContent = s.last_te_ms ? `${s.last_te_ms} ms` : "Ready";
+    document.getElementById("ditVal").textContent = s.last_dit_s ? `${s.last_dit_s} s/img` : "Ready";
+
+    const te = bkRes.te || {};
+    setBadge("teBadge", te.ok, te.ok ? "Online" : "Offline");
+    const dit = bkRes.dit || {};
+    setBadge("ditBadge", dit.ok, dit.ok ? "Online" : "Offline");
+
+    const gpu = bkRes.gpu22 || {};
+    const gpuB = document.getElementById("gpuBadge");
+    if (!gpu.reachable) {
+      gpuB.className = "badge off"; gpuB.textContent = "Offline";
+      document.getElementById("gpuVal").textContent = "不可达";
+    } else if (!gpu.model_loaded) {
+      gpuB.className = "badge idle"; gpuB.textContent = "Unloaded";
+      document.getElementById("gpuVal").textContent = "待命 (已卸载)";
+    } else {
+      gpuB.className = "badge"; gpuB.textContent = gpu.worker_state === "running" ? "Running" : "Loaded";
+      const mem = gpu.gpu_memory || {};
+      const q = gpu.queued_jobs ?? 0;
+      document.getElementById("gpuVal").textContent = `${mem.allocated_mb ? (mem.allocated_mb/1024).toFixed(2)+' GB' : 'Ready'}`;
+      document.getElementById("gpuSub").textContent = `Worker: ${gpu.worker_state || 'idle'} · Queue: ${q} · SDNQ INT8 B=8`;
+    }
+    renderPresets();
+  } catch (e) {
+    document.getElementById("mainDot").className = "dot off";
+    document.getElementById("proxyBadge").textContent = "Error";
+    document.getElementById("proxyBadge").className = "badge off";
+  }
+}
+
+function setBadge(id, ok, text) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = ok ? "badge" : "badge off";
+}
+
+async function loadModels() {
+  try {
+    const d = await fetch("/api/models").then(r => r.json());
+    models = d.models || [];
+    activeModel = d.active_model || activeModel;
+    renderPresets();
+  } catch (e) {}
+}
+
+function renderPresets() {
+  const grid = document.getElementById("presetGrid");
+  if (!models.length) return;
+  grid.innerHTML = models.map(m => {
+    const isAct = m.id === activeModel;
+    return `
+      <div class="preset-card ${isAct ? 'active' : ''}" onclick="switchPreset('${m.id}')">
+        <div class="preset-hdr">
+          <div class="preset-name">${m.name}</div>
+          <span class="badge ${isAct ? '' : 'idle'}" style="${isAct ? '' : 'opacity:.6'}">${isAct ? '当前默认' : '切换'}</span>
+        </div>
+        <div class="preset-id">${m.id}</div>
+        <div class="tags">
+          <span class="tag">${m.width}×${m.height}</span>
+          <span class="tag">steps=${m.steps}</span>
+          <span class="tag">cfg=${m.cfg}</span>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+async function switchPreset(id) {
+  try {
+    const r = await fetch("/api/models/switch", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({model: id})
+    }).then(x => x.json());
+    if (r.ok) {
+      activeModel = r.active_model;
+      const m = models.find(x => x.id === activeModel);
+      if (m) {
+        const sel = document.getElementById("sizeSelect");
+        const sz = `${m.width}x${m.height}`;
+        if ([...sel.options].some(o => o.value === sz)) sel.value = sz;
+      }
+      renderPresets();
+      document.getElementById("activeModelText").textContent = activeModel;
+    }
+  } catch (e) {}
+}
+
+document.querySelectorAll(".chip").forEach(ch => {
+  ch.addEventListener("click", () => {
+    document.getElementById("promptInput").value = ch.dataset.p;
+  });
+});
+
+document.getElementById("randSeedBtn").addEventListener("click", () => {
+  document.getElementById("seedInput").value = Math.floor(Math.random() * 2147483647);
+});
+
+document.getElementById("dlBtn").addEventListener("click", () => {
+  if (!currentDataUrl) return;
+  const a = document.createElement("a");
+  a.href = currentDataUrl;
+  a.download = currentFilename;
+  a.click();
+});
+
+document.getElementById("genBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("genBtn");
+  const errBox = document.getElementById("errBox");
+  const prompt = document.getElementById("promptInput").value.trim();
+  if (!prompt) return;
+  errBox.style.display = "none";
+  btn.disabled = true;
+  const t0 = performance.now();
+  btn.innerHTML = `<span class="spinner"></span> 生成中（.16 TE → .17 NPU DiT）...`;
+
+  const size = document.getElementById("sizeSelect").value;
+  const seedRaw = document.getElementById("seedInput").value.trim();
+  const payload = { prompt, size, model: activeModel };
+  if (seedRaw !== "") payload.seed = parseInt(seedRaw, 10);
+
+  try {
+    const res = await fetch("/api/generate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+    const b64 = (data.data && data.data[0] && data.data[0].b64_json) || "";
+    if (!b64) throw new Error("响应中缺少图像数据");
+
+    const url = "data:image/png;base64," + b64;
+    const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+    const tm = data.timings || {};
+    showPreview(url, {
+      size: `${data.width}×${data.height}`,
+      seed: data.seed,
+      te_ms: tm.te_ms ?? "-",
+      dit_s: tm.dit_s ?? "-",
+      total_s: elapsed,
+      model: data.model || activeModel
+    });
+    historyList.unshift({ url, seed: data.seed, size: `${data.width}×${data.height}`, dit_s: tm.dit_s ?? elapsed });
+    if (historyList.length > 8) historyList.pop();
+    renderHistory();
+    fetchStatus();
+  } catch (e) {
+    errBox.textContent = "生成失败: " + e.message;
+    errBox.style.display = "block";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "开始生成";
+  }
+});
+
+function showPreview(url, info) {
+  currentDataUrl = url;
+  currentFilename = `qwen_img_${info.seed || Date.now()}.png`;
+  document.getElementById("previewBox").innerHTML = `<img src="${url}" alt="Generated">`;
+  document.getElementById("dlBtn").style.display = "inline-flex";
+  document.getElementById("metaBar").innerHTML =
+    `<span>${info.size} · seed=${info.seed}</span><span>TE=${info.te_ms}ms · DiT=${info.dit_s}s · Total=${info.total_s}s</span>`;
+}
+
+function renderHistory() {
+  const g = document.getElementById("histGrid");
+  g.innerHTML = historyList.map((h, i) => `
+    <div class="hist-item" onclick="pickHistory(${i})">
+      <img src="${h.url}">
+      <div class="hist-cap">${h.size} · ${h.dit_s}s</div>
+    </div>`).join("");
+}
+
+function pickHistory(i) {
+  const h = historyList[i];
+  if (!h) return;
+  showPreview(h.url, { size: h.size, seed: h.seed, te_ms: "-", dit_s: h.dit_s, total_s: "-" });
+}
+
+loadModels();
+fetchStatus();
+setInterval(fetchStatus, 5000);
+</script>
+</body>
+</html>
+

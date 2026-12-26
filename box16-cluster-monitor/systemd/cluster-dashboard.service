@@ -1,0 +1,15 @@
+[Unit]
+Description=8 Gen 3 Mini Cluster Status Dashboard Hub
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/cluster_monitor
+ExecStart=/usr/bin/python3 /data/cluster_monitor/dashboard_server.py
+Environment=DASH_HOST=0.0.0.0
+Environment=DASH_PORT=18099
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

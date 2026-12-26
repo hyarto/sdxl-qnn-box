@@ -1,0 +1,13 @@
+[Unit]
+Description=Qwen3-VL-8B Dual-HTP0 ggml-rpc Backend (:50052-50053)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/data/qwen_image_21/start_te_rpc.sh
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
