@@ -17,8 +17,14 @@ python d:\aidatabox\lyra_scripts\lyra_director.py template series -o d:\aidatabo
 # 4. 预检（语法 + 160-token 提示词检查 + 特写锚点检查 + 实时 BM25 查重，不真正排片）
 python d:\aidatabox\lyra_scripts\lyra_director.py check d:\aidatabox\lyra_scripts\draft.story.ini
 
-# 5. 正式提交开拍并等待全部出片 + 归档原始剧本与训练语料
-python d:\aidatabox\lyra_scripts\lyra_director.py shoot d:\aidatabox\lyra_scripts\draft.story.ini --wait
+# 5. 正式提交开拍并等待全部出片 + 归档原始剧本与训练语料（可选 --wish 自动销项）
+python d:\aidatabox\lyra_scripts\lyra_director.py shoot d:\aidatabox\lyra_scripts\draft.story.ini --wait --wish HDG-01,HDG-02,HDG-03
+
+# 6. 愿望清单与大课表管理（wishlist.json -> 自动渲染 WISHLIST.md）
+python d:\aidatabox\lyra_scripts\lyra_director.py wish list --series heidegger
+python d:\aidatabox\lyra_scripts\lyra_director.py wish next --series heidegger -n 3
+python d:\aidatabox\lyra_scripts\lyra_director.py wish add --series salon_inbox --title "选题名" --angle "切入点"
+python d:\aidatabox\lyra_scripts\lyra_director.py wish new-series --id physics --title "莱拉的物理直觉课"
 ```
 
 ## 关键语法特性

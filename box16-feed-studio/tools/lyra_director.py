@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Lyra Quick Director CLI (lyra_director.py) — zero-dependency INI screenplay runner & archiver.
+"""Lyra Quick Director CLI (lyra_director.py) — zero-dependency INI screenplay runner, wishlist & archiver.
 
 Usage:
-  python lyra_director.py topics                         # List all covered topics on Box .16
-  python lyra_director.py search "博尔赫斯 地图"          # Live BM25 + CJK bigram search
-  python lyra_director.py check  draft.story.ini         # Lint + multi-chapter preview + BM25 dedup
-  python lyra_director.py shoot  draft.story.ini --wait  # Submit INI -> render -> TTS -> bundle -> HF archive
+  python lyra_director.py topics                              # List all covered topics on Box .16
+  python lyra_director.py search "博尔赫斯 地图"               # Live BM25 + CJK bigram search
+  python lyra_director.py wish list [--series heidegger]      # Browse salon wishlist & progress
+  python lyra_director.py wish next --series heidegger -n 3   # Show next queued episodes to film
+  python lyra_director.py wish add --series salon_inbox --title "..." --angle "..."
+  python lyra_director.py check  draft.story.ini              # Lint + multi-chapter preview + BM25 dedup
+  python lyra_director.py shoot  draft.story.ini --wait --wish HDG-01,HDG-02,HDG-03
   python lyra_director.py template series -o ep.story.ini
-  python lyra_director.py sync-corpus                    # Pull Box .16 director_corpus.jsonl locally
+  python lyra_director.py sync-corpus                         # Pull Box .16 director_corpus.jsonl locally
 """
 import argparse
 import json
@@ -24,6 +27,8 @@ DEFAULT_SERVER = os.environ.get("LYRA_STORY_SERVER", "http://192.168.124.16:1809
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARCHIVE_DIR = os.path.join(HERE, "scripts")
 CORPUS_PATH = os.path.join(HERE, "director_corpus.jsonl")
+WISHLIST_PATH = os.path.join(HERE, "wishlist.json")
+WISHLIST_MD_PATH = os.path.join(HERE, "WISHLIST.md")
 
 TEMPLATES = {
     "essay": """# Lyra Thinking Salon Director Script (.story.ini)
@@ -329,6 +334,11 @@ def cmd_shoot(args):
     for e in eps:
         print(f"   - {e['id']} | 《{e['title']}》 | status={e['status']}")
 
+    if getattr(args, "wish", ""):
+        wish_ids = [w.strip() for w in args.wish.split(",") if w.strip()]
+        rel_script = os.path.relpath(archived_path, HERE).replace("\\", "/")
+        _mark_wishes_from_episodes(wish_ids, eps, rel_script)
+
     if not args.wait:
         return 0
 
@@ -400,6 +410,258 @@ def cmd_sync_corpus(args):
     return 0
 
 
+# --------------------------------------------------------- Wishlist Manager
+
+def _load_wishlist() -> dict:
+    if not os.path.isfile(WISHLIST_PATH):
+        return {
+            "version": 1,
+            "updated_at": time.strftime("%Y-%m-%d"),
+            "series": [
+                {
+                    "id": "salon_inbox",
+                    "title": "莱拉沙龙自由愿望箱",
+                    "subtitle": "开放式选题愿望池",
+                    "preset": "lyra_random",
+                    "status": "active",
+                    "target_count": 0,
+                    "notes": "",
+                }
+            ],
+            "items": [],
+        }
+    with open(WISHLIST_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _render_wishlist_md(data: dict) -> str:
+    items = data.get("items") or []
+    series_list = data.get("series") or []
+    total = len(items)
+    done_cnt = sum(1 for x in items if x.get("status") == "done")
+    queued_cnt = sum(1 for x in items if x.get("status") == "queued")
+    filming_cnt = sum(1 for x in items if x.get("status") == "filming")
+
+    lines = [
+        "# 🎬 莱拉思想沙龙 · 愿望清单与大课表（Wishlist）",
+        "",
+        f"> 最后更新：`{data.get('updated_at', time.strftime('%Y-%m-%d'))}` ｜ "
+        f"总计 **{total}** 集 ｜ 已拍成 **{done_cnt}** 集 ｜ 拍片中 **{filming_cnt}** 集 ｜ 待拍 **{queued_cnt}** 集",
+        ">",
+        "> 管理命令：`python d:\\aidatabox\\lyra_scripts\\lyra_director.py wish list / next / add / done`",
+        "",
+    ]
+
+    series_by_id = {s["id"]: s for s in series_list}
+    ordered_sids = [s["id"] for s in series_list]
+    for it in items:
+        sid = it.get("series_id") or "salon_inbox"
+        if sid not in ordered_sids:
+            ordered_sids.append(sid)
+
+    for sid in ordered_sids:
+        s = series_by_id.get(sid) or {"id": sid, "title": sid, "subtitle": "", "notes": ""}
+        s_items = [x for x in items if (x.get("series_id") or "salon_inbox") == sid]
+        s_done = sum(1 for x in s_items if x.get("status") == "done")
+        lines.append(f"## {s.get('title', sid)} (`{sid}`) — {s_done}/{len(s_items)}")
+        if s.get("subtitle"):
+            lines.append(f"*{s['subtitle']}*")
+        if s.get("notes"):
+            lines.append(f"- 说明：{s['notes']}")
+        lines.append("")
+        if not s_items:
+            lines.append("_暂无待拍条目——随时把灵感丢进来吧！_")
+            lines.append("")
+            continue
+
+        # Group by season if present
+        seasons = {}
+        for it in s_items:
+            sec_key = (it.get("season") or 0, it.get("season_title") or "")
+            seasons.setdefault(sec_key, []).append(it)
+        for (sec_no, sec_title), grp in sorted(seasons.items(), key=lambda kv: kv[0][0]):
+            if sec_title:
+                g_done = sum(1 for x in grp if x.get("status") == "done")
+                lines.append(f"### {sec_title}（{g_done}/{len(grp)}）")
+                lines.append("")
+            lines.append("| 状态 | 编号 | 标题 | 核心概念 / 德语原词 | 切入点 |")
+            lines.append("|:---:|:---:|---|---|---|")
+            for it in sorted(grp, key=lambda x: (x.get("ep_no") or 9999, x.get("priority") or 9, x.get("id", ""))):
+                st = it.get("status", "queued")
+                badge = "✅" if st == "done" else ("🎬" if st == "filming" else ("⏭️" if st == "skipped" else "⬜"))
+                ep_note = f" (`{it['episode_id']}`)" if it.get("episode_id") else ""
+                title = (it.get("title") or "").replace("|", "\\|")
+                term = (it.get("german_term") or it.get("keywords") or "—").replace("|", "\\|")
+                angle = (it.get("angle") or "").replace("|", "\\|")
+                lines.append(f"| {badge} | `{it.get('id', '')}` | **《{title}》**{ep_note} | {term} | {angle} |")
+            lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _save_wishlist(data: dict):
+    data["updated_at"] = time.strftime("%Y-%m-%d")
+    with open(WISHLIST_PATH, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    md = _render_wishlist_md(data)
+    with open(WISHLIST_MD_PATH, "w", encoding="utf-8", newline="\n") as f:
+        f.write(md)
+
+
+def _mark_wishes_from_episodes(wish_ids: list[str], eps: list[dict], script_file: str):
+    data = _load_wishlist()
+    by_id = {it.get("id"): it for it in (data.get("items") or [])}
+    today = time.strftime("%Y-%m-%d")
+    changed = 0
+    for idx, wid in enumerate(wish_ids):
+        it = by_id.get(wid)
+        if not it:
+            print(f"⚠ Wishlist item not found: {wid}", file=sys.stderr)
+            continue
+        ep_id = eps[idx]["id"] if idx < len(eps) else (eps[0]["id"] if eps else None)
+        it["status"] = "done"
+        it["episode_id"] = ep_id
+        it["script_file"] = script_file
+        it["done_at"] = today
+        changed += 1
+        print(f"📌 Wishlist marked DONE: {wid} 《{it.get('title')}》 -> {ep_id}")
+    if changed:
+        _save_wishlist(data)
+
+
+def cmd_wish(args):
+    data = _load_wishlist()
+    items = data.get("items") or []
+    action = args.wish_action
+
+    if action == "render":
+        _save_wishlist(data)
+        print(f"Rendered {WISHLIST_MD_PATH} ({len(items)} items)")
+        return 0
+
+    if action == "list":
+        filtered = []
+        for it in items:
+            if args.series and it.get("series_id") != args.series:
+                continue
+            if args.season and (it.get("season") or 0) != args.season:
+                continue
+            if args.status != "all" and it.get("status", "queued") != args.status:
+                continue
+            filtered.append(it)
+        done_c = sum(1 for x in filtered if x.get("status") == "done")
+        print(f"=== Lyra Salon Wishlist ({len(filtered)} shown, {done_c} done) ===")
+        for it in filtered:
+            st = it.get("status", "queued")
+            icon = "✅" if st == "done" else ("🎬" if st == "filming" else "⬜")
+            ep_s = f" -> {it['episode_id']}" if it.get("episode_id") else ""
+            term = f" | {it['german_term']}" if it.get("german_term") else ""
+            print(f"  {icon} [{it['id']}] ({it.get('series_id')}) 《{it['title']}》{term}{ep_s}")
+        return 0
+
+    if action == "next":
+        queued = [
+            it for it in items
+            if it.get("status", "queued") == "queued"
+            and (not args.series or it.get("series_id") == args.series)
+        ]
+        queued.sort(key=lambda x: (x.get("priority") or 9, x.get("season") or 99, x.get("ep_no") or 9999))
+        pick = queued[: args.count]
+        print(f"=== Next {len(pick)} Queued Wish(es) (of {len(queued)} remaining) ===")
+        for it in pick:
+            print(f"\n[{it['id']}] 《{it['title']}》 ({it.get('season_title') or it.get('series_id')})")
+            if it.get("german_term"):
+                print(f"  概念: {it['german_term']}")
+            if it.get("angle"):
+                print(f"  切入: {it['angle']}")
+            if it.get("visual_vibe"):
+                print(f"  场景穿搭: {it['visual_vibe']}")
+        return 0
+
+    if action == "add":
+        sid = args.series or "salon_inbox"
+        series_ids = {s["id"] for s in (data.get("series") or [])}
+        if sid not in series_ids:
+            data.setdefault("series", []).append({
+                "id": sid,
+                "title": sid,
+                "subtitle": "",
+                "preset": "lyra_philosophy",
+                "status": "active",
+                "target_count": 0,
+                "notes": "",
+            })
+        prefix = re.sub(r"[^A-Za-z0-9]", "", sid)[:4].upper() or "WISH"
+        existing_ids = {it.get("id", "") for it in items}
+        n = sum(1 for it in items if it.get("series_id") == sid) + 1
+        wid = args.id or f"{prefix}-{n:02d}"
+        while wid in existing_ids:
+            n += 1
+            wid = f"{prefix}-{n:02d}"
+        item = {
+            "id": wid,
+            "series_id": sid,
+            "season": args.season or 0,
+            "season_title": args.season_title or "",
+            "ep_no": n,
+            "title": args.title,
+            "german_term": args.term or "",
+            "angle": args.angle or "",
+            "visual_vibe": args.vibe or "",
+            "priority": args.priority,
+            "status": "queued",
+            "episode_id": None,
+            "script_file": None,
+            "added_at": time.strftime("%Y-%m-%d"),
+            "done_at": None,
+        }
+        items.append(item)
+        data["items"] = items
+        _save_wishlist(data)
+        print(f"✅ Added wish [{wid}] ({sid}) 《{args.title}》 -> updated {WISHLIST_MD_PATH}")
+        return 0
+
+    if action == "done":
+        found = None
+        for it in items:
+            if it.get("id") == args.wish_id:
+                found = it
+                break
+        if not found:
+            print(f"ERROR: wish id not found: {args.wish_id}", file=sys.stderr)
+            return 1
+        found["status"] = "done"
+        if args.ep:
+            found["episode_id"] = args.ep
+        if args.script:
+            found["script_file"] = args.script
+        found["done_at"] = time.strftime("%Y-%m-%d")
+        _save_wishlist(data)
+        print(f"✅ Marked [{args.wish_id}] 《{found['title']}》 as DONE ({found.get('episode_id') or '-'})")
+        return 0
+
+    if action == "new-series":
+        series_list = data.setdefault("series", [])
+        if any(s["id"] == args.id for s in series_list):
+            print(f"Series already exists: {args.id}", file=sys.stderr)
+            return 1
+        series_list.append({
+            "id": args.id,
+            "title": args.title,
+            "subtitle": args.subtitle or "",
+            "preset": args.preset,
+            "status": "active",
+            "target_count": args.target,
+            "notes": args.notes or "",
+        })
+        _save_wishlist(data)
+        print(f"✅ Created wishlist series `{args.id}`: 《{args.title}》")
+        return 0
+
+    return 1
+
+
 def main():
     ap = argparse.ArgumentParser(description="Lyra Quick Director CLI (.story.ini -> Box .16 Story Theater)")
     ap.add_argument("--server", default=DEFAULT_SERVER, help=f"Feed Studio URL (default: {DEFAULT_SERVER})")
@@ -429,7 +691,51 @@ def main():
     p_sh.add_argument("--force", action="store_true", help="Override duplicate warning")
     p_sh.add_argument("--wait", action="store_true", help="Wait and stream progress until all episodes finish")
     p_sh.add_argument("--timeout", type=int, default=900)
+    p_sh.add_argument("--wish", default="", help="Comma-separated wishlist IDs to auto-mark done (e.g. HDG-01,HDG-02,HDG-03)")
     p_sh.set_defaults(fn=cmd_shoot)
+
+    p_w = sub.add_parser("wish", help="Manage the Lyra Salon Wishlist (wishlist.json + WISHLIST.md)")
+    wsub = p_w.add_subparsers(dest="wish_action", required=True)
+    p_wl = wsub.add_parser("list", help="List wishlist items")
+    p_wl.add_argument("--series", default="")
+    p_wl.add_argument("--season", type=int, default=0)
+    p_wl.add_argument("--status", default="all", choices=["all", "queued", "filming", "done", "skipped"])
+    p_wl.set_defaults(fn=cmd_wish)
+
+    p_wn = wsub.add_parser("next", help="Show next queued items to script & shoot")
+    p_wn.add_argument("--series", default="")
+    p_wn.add_argument("-n", "--count", type=int, default=3)
+    p_wn.set_defaults(fn=cmd_wish)
+
+    p_wa = wsub.add_parser("add", help="Add a new wish item")
+    p_wa.add_argument("--series", default="salon_inbox")
+    p_wa.add_argument("--id", default="")
+    p_wa.add_argument("--title", required=True)
+    p_wa.add_argument("--term", default="")
+    p_wa.add_argument("--angle", default="")
+    p_wa.add_argument("--vibe", default="")
+    p_wa.add_argument("--season", type=int, default=0)
+    p_wa.add_argument("--season-title", dest="season_title", default="")
+    p_wa.add_argument("--priority", type=int, default=2)
+    p_wa.set_defaults(fn=cmd_wish)
+
+    p_wd = wsub.add_parser("done", help="Mark a wish item as filmed")
+    p_wd.add_argument("wish_id")
+    p_wd.add_argument("--ep", default="")
+    p_wd.add_argument("--script", default="")
+    p_wd.set_defaults(fn=cmd_wish)
+
+    p_ws = wsub.add_parser("new-series", help="Create a new series in wishlist")
+    p_ws.add_argument("--id", required=True)
+    p_ws.add_argument("--title", required=True)
+    p_ws.add_argument("--subtitle", default="")
+    p_ws.add_argument("--preset", default="lyra_philosophy")
+    p_ws.add_argument("--target", type=int, default=0)
+    p_ws.add_argument("--notes", default="")
+    p_ws.set_defaults(fn=cmd_wish)
+
+    p_wr = wsub.add_parser("render", help="Regenerate WISHLIST.md from wishlist.json")
+    p_wr.set_defaults(fn=cmd_wish)
 
     p_tpl = sub.add_parser("template", help="Generate a blank .story.ini template")
     p_tpl.add_argument("kind", nargs="?", default="essay", choices=["essay", "story", "series"])
