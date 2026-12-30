@@ -633,7 +633,7 @@ async function deleteCurrent() {
 }
 
 async function refreshAll(focusId=null) {
-  const d = await (await fetch('/api/stories?limit=60')).json();
+  const d = await (await fetch('/api/stories?limit=200')).json();
   const st = d.status || {};
   presets = st.presets || [];
   renderPresets();
