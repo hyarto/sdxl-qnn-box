@@ -261,6 +261,45 @@ def run_smoke(base: str) -> int:
         return f"200 ZIP ({len(raw2)/1024:.0f}KB, {ms2:.0f}ms)"
     check("GET /api/stories/<id>/bundle.zip", t_story_bundle)
 
+    # 17. POST /api/stories/submit_ini (dry_run multi-chapter + closeup anchor + BM25 check)
+    def t_submit_ini():
+        sample_ini = (
+            "SERIES: 测试长剧本\n"
+            "PRESET: lyra_philosophy\n"
+            "KIND: essay\n"
+            "AUTHOR: Lyra 亲笔\n"
+            "ANCHOR: 23yo woman Lyra, cream sweater, pleated skirt, sheer tights, brown loafers\n"
+            "ANCHOR_CLOSEUP: 23yo woman Lyra, cream sweater, round glasses\n\n"
+            "[CHAPTER 1]\n"
+            "TITLE: 量子隧穿与恒星火种\n"
+            "THEME: 量子隧穿效应如何让太阳核心在经典物理不可能的温度下点燃核聚变\n"
+            "TAKEAWAY: 太阳之所以发光，靠的不是蛮力翻山，而是粒子借不确定性穿墙而过。\n\n"
+            "[PANEL 1]\n"
+            "FRAMING: 35mm vertical full-body shot\n"
+            "ACTION: standing by sunlit desk\n"
+            "MOOD: playful\n"
+            "DIALOGUE: 如果只按牛顿力学算，太阳核心温度根本不够点燃核聚变。\n"
+            "SPEECH: Under classical physics alone, the core of the Sun is actually too cool to ignite fusion.\n\n"
+            "[PANEL 2]\n"
+            "SHOT: closeup\n"
+            "FRAMING: 85mm shoulder-up close-up portrait\n"
+            "ACTION: adjusting round glasses with a bright smile\n"
+            "MOOD: warm\n"
+            "DIALOGUE: 救场的正是量子隧穿——质子不是翻过势垒，而是直接穿墙。\n"
+            "SPEECH: Quantum tunneling saves the day: protons do not climb the barrier, they slip straight through it.\n"
+        )
+        code, _, raw, ms = http_req(base, "POST", "/api/stories/submit_ini", body={
+            "ini": sample_ini, "dry_run": True, "reject_duplicate": True,
+        })
+        assert code == 200, f"submit_ini dry_run HTTP {code}: {raw[:200]}"
+        d = json.loads(raw)
+        assert d.get("ok") is True and d.get("episode_count") == 1 and d.get("total_panels") == 2
+        p2_prompt = d["episodes"][0]["panels"][1]["prompt"]
+        assert "loafers" not in p2_prompt and "round glasses" in p2_prompt, f"closeup anchor failed: {p2_prompt}"
+        assert d["duplicate_check"]["duplicate"] is False
+        return f"dry_run=1ep/2p closeup_anchor=OK dup=False ({ms:.1f}ms)"
+    check("POST /api/stories/submit_ini", t_submit_ini)
+
     print(f"\nSUMMARY: {passed} passed, {failed} failed (target={base})")
     return 0 if failed == 0 else 1
 

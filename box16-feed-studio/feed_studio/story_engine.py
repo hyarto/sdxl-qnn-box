@@ -1000,6 +1000,339 @@ def _parse_storyboard_text(text: str) -> dict:
     }
 
 
+def _split_balanced_panels(panels: list[dict], max_per_ep: int) -> list[list[dict]]:
+    """Split a long panel list into balanced episodes of <= max_per_ep panels (avoiding 1-panel tails)."""
+    n = len(panels)
+    max_per_ep = max(2, min(8, int(max_per_ep)))
+    if n <= max_per_ep:
+        return [panels]
+    n_eps = math.ceil(n / max_per_ep)
+    base, rem = divmod(n, n_eps)
+    out = []
+    pos = 0
+    for i in range(n_eps):
+        sz = base + (1 if i < rem else 0)
+        out.append(panels[pos : pos + sz])
+        pos += sz
+    return out
+
+
+def parse_director_ini(ini_text: str, max_panels_per_ep: int = 6) -> list[dict]:
+    """Parse a full Lyra Director Script (.story.ini), supporting single-episode, multi-chapter [CHAPTER N],
+    ANCHOR_CLOSEUP auto-switching, and automatic balanced splitting of super-long scripts (> max_panels_per_ep).
+    """
+    raw = (ini_text or "").strip()
+    if not raw:
+        raise ValueError("INI director script is empty")
+
+    globals_meta = {
+        "series": "",
+        "title": "",
+        "preset": "lyra_philosophy",
+        "kind": "essay",
+        "author": "Lyra 亲笔",
+        "theme": "",
+        "summary": "",
+        "takeaway": "",
+        "anchor": "",
+        "anchor_closeup": "",
+        "choices": [],
+    }
+    chapters: list[dict] = []
+    cur_ch: dict | None = None
+    cur_panel: dict | None = None
+    last_field: str | None = None
+
+    def _new_chapter(num: int) -> dict:
+        return {
+            "chapter_num": num,
+            "title": "",
+            "preset": "",
+            "kind": "",
+            "author": "",
+            "theme": "",
+            "summary": "",
+            "takeaway": "",
+            "anchor": "",
+            "anchor_closeup": "",
+            "choices": [],
+            "panels": [],
+        }
+
+    for raw_line in raw.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("```") or line in ("---", "==="):
+            continue
+        if line.startswith(";") or (line.startswith("#") and not re.match(r"^#{1,4}\s*(?:PANEL|CHAPTER|SHOT|镜|分镜|章|话)", line, re.I)):
+            continue
+        clean = re.sub(r"^[\-\*\u2022]+\s*", "", line)
+        clean = re.sub(r"^\*\*([^*]+)\*\*\s*([:：])", r"\1\2", clean)
+
+        m_ch = re.match(r"^(?:\[|#{1,4}\s*|\*\*)?\s*(?:CHAPTER|EPISODE|PART|章|话)\s*#?(\d+)\s*(?:\]|\*\*|[:：].*)?$", clean, re.I)
+        if m_ch:
+            cur_ch = _new_chapter(int(m_ch.group(1)))
+            chapters.append(cur_ch)
+            cur_panel = None
+            last_field = None
+            continue
+
+        m_panel = re.match(r"^(?:\[|#{1,4}\s*|\*\*)?\s*(?:PANEL|SHOT|镜|分镜)\s*#?(\d+)\s*(?:\]|\*\*|[:：].*)?$", clean, re.I)
+        if m_panel:
+            if cur_ch is None:
+                cur_ch = _new_chapter(1)
+                chapters.append(cur_ch)
+            cur_panel = {
+                "idx": int(m_panel.group(1)),
+                "shot_type": "",
+                "framing": "",
+                "action": "",
+                "prompt": "",
+                "speaker": "Lyra",
+                "mood": "warm",
+                "dialogue": "",
+                "speech": "",
+            }
+            cur_ch["panels"].append(cur_panel)
+            last_field = None
+            continue
+
+        m_kv = re.match(r"^([A-Za-z0-9_\u4e00-\u9fff]+)\s*[:：]\s*(.*)$", clean)
+        if m_kv:
+            key = m_kv.group(1).strip().lower()
+            val = m_kv.group(2).strip().strip("`")
+            if cur_panel is not None:
+                if key in ("shot", "shot_type", "景别类型"):
+                    if val.lower() in ("closeup", "close-up", "close_up", "headshot", "portrait_tight", "full", "wide", "fullbody", "medium"):
+                        cur_panel["shot_type"] = "closeup" if val.lower() in ("closeup", "close-up", "close_up", "headshot", "portrait_tight") else val.lower()
+                    else:
+                        cur_panel["framing"] = val
+                    last_field = "framing"; continue
+                if key in ("framing", "camera", "景别", "机位", "构图"):
+                    cur_panel["framing"] = val; last_field = "framing"; continue
+                if key in ("action", "pose", "visual", "动作", "画面"):
+                    cur_panel["action"] = val; last_field = "action"; continue
+                if key in ("prompt", "full_prompt", "生图词"):
+                    cur_panel["prompt"] = val; last_field = "prompt"; continue
+                if key in ("speaker", "role", "角色", "说话人"):
+                    cur_panel["speaker"] = val; last_field = "speaker"; continue
+                if key in ("mood", "emotion", "情绪"):
+                    cur_panel["mood"] = val; last_field = "mood"; continue
+                if key in ("dialogue", "line", "text", "台词", "对白", "旁白"):
+                    cur_panel["dialogue"] = val; last_field = "dialogue"; continue
+                if key in ("speech", "voice", "en", "english", "voice_en", "spoken", "语音", "英文", "配音"):
+                    cur_panel["speech"] = val; last_field = "speech"; continue
+                if key in ("choice", "choice1", "choice2", "choice_1", "choice_2", "分支", "分支1", "分支2"):
+                    if val and cur_ch is not None:
+                        cur_ch["choices"].append(val)
+                    last_field = "choice"; continue
+            else:
+                tgt = cur_ch if cur_ch is not None else globals_meta
+                if key in ("series", "系列"):
+                    globals_meta["series"] = val; last_field = "series"; continue
+                if key in ("title", "标题", "剧名"):
+                    tgt["title"] = val; last_field = "title"; continue
+                if key in ("preset", "预设", "栏目"):
+                    tgt["preset"] = val; last_field = "preset"; continue
+                if key in ("kind", "类型", "mode"):
+                    tgt["kind"] = val; last_field = "kind"; continue
+                if key in ("author", "作者", "导演"):
+                    tgt["author"] = val; last_field = "author"; continue
+                if key in ("theme", "主题", "选题"):
+                    tgt["theme"] = val; last_field = "theme"; continue
+                if key in ("summary", "synopsis", "梗概", "简介"):
+                    tgt["summary"] = val; last_field = "summary"; continue
+                if key in ("takeaway", "insight", "note", "一念", "延伸", "延伸思考", "笔记"):
+                    tgt["takeaway"] = val; last_field = "takeaway"; continue
+                if key in ("anchor", "visual_anchor", "anchor_full", "视觉锚点", "锚点"):
+                    tgt["anchor"] = val; last_field = "anchor"; continue
+                if key in ("anchor_closeup", "closeup_anchor", "anchor_head", "特写锚点"):
+                    tgt["anchor_closeup"] = val; last_field = "anchor_closeup"; continue
+                if key in ("choice", "choice1", "choice2", "choice_1", "choice_2", "分支", "分支1", "分支2"):
+                    if val:
+                        tgt["choices"].append(val)
+                    last_field = "choice"; continue
+        else:
+            if cur_panel is not None and last_field in ("dialogue", "speech", "action", "framing", "prompt"):
+                sep = "" if last_field == "dialogue" else " "
+                cur_panel[last_field] = (cur_panel[last_field] + sep + clean).strip()
+            elif cur_panel is None and last_field in ("anchor", "anchor_closeup", "summary", "takeaway", "theme"):
+                tgt = cur_ch if cur_ch is not None else globals_meta
+                sep = "" if last_field in ("summary", "takeaway", "theme") else " "
+                tgt[last_field] = (tgt[last_field] + sep + clean).strip()
+
+    if not chapters:
+        raise ValueError("No [PANEL N] blocks found in INI script")
+
+    episodes_out: list[dict] = []
+    ep_counter = 0
+    for ch in chapters:
+        raw_panels = ch["panels"]
+        if len(raw_panels) < 2:
+            raise ValueError(f"Chapter {ch['chapter_num']} has fewer than 2 panels ({len(raw_panels)})")
+        base_title = ch["title"] or globals_meta["title"] or globals_meta["series"] or "Lyra 亲笔微剧场"
+        preset = ch["preset"] or globals_meta["preset"] or "lyra_philosophy"
+        kind = ch["kind"] or globals_meta["kind"] or "essay"
+        author = ch["author"] or globals_meta["author"] or "Lyra 亲笔"
+        theme = ch["theme"] or globals_meta["theme"] or base_title
+        summary = ch["summary"] or globals_meta["summary"] or ""
+        takeaway = ch["takeaway"] or globals_meta["takeaway"] or ""
+        anchor_full = ch["anchor"] or globals_meta["anchor"] or ""
+        anchor_close = ch["anchor_closeup"] or globals_meta["anchor_closeup"] or ""
+        choices = ch["choices"] or globals_meta["choices"] or []
+
+        chunks = _split_balanced_panels(raw_panels, max_panels_per_ep)
+        for ci, chunk in enumerate(chunks):
+            ep_counter += 1
+            ep_title = base_title if len(chunks) == 1 else f"{base_title} ({ci+1}/{len(chunks)})"
+            ep_panels = []
+            for pi, rp in enumerate(chunk, start=1):
+                framing = (rp.get("framing") or "50mm vertical portrait").strip().rstrip(",")
+                action = (rp.get("action") or "").strip().rstrip(",")
+                shot_type = (rp.get("shot_type") or "").strip().lower()
+                is_closeup = (
+                    shot_type == "closeup"
+                    or any(k in framing.lower() for k in ("close-up", "closeup", "headshot", "shoulder-up"))
+                )
+                use_anchor = anchor_close if (is_closeup and anchor_close) else anchor_full
+                explicit_prompt = (rp.get("prompt") or "").strip()
+                if explicit_prompt:
+                    full_prompt = clamp_prompt_for_te(explicit_prompt, max_chars=460)
+                else:
+                    full_prompt = clamp_prompt_for_te(
+                        f"Candid 35mm photo, {framing}, {use_anchor}, {action}".strip(", "), max_chars=460
+                    )
+                ep_panels.append({
+                    "idx": pi,
+                    "framing": framing,
+                    "action": action,
+                    "prompt": full_prompt,
+                    "speaker": rp.get("speaker") or "Lyra",
+                    "mood": rp.get("mood") or "warm",
+                    "dialogue": rp.get("dialogue") or "",
+                    "speech": rp.get("speech") or "",
+                    "is_closeup": is_closeup,
+                })
+            ep_choices = choices if (ci == len(chunks) - 1) else [f"继续下一部分：{base_title} ({ci+2}/{len(chunks)})", "换个话题进入新沙龙"]
+            episodes_out.append({
+                "episode_num": ep_counter,
+                "series": globals_meta["series"],
+                "title": ep_title,
+                "preset": preset,
+                "kind": kind,
+                "author": author,
+                "theme": theme,
+                "summary": summary,
+                "takeaway": takeaway if (ci == len(chunks) - 1) else "",
+                "visual_anchor": anchor_full,
+                "anchor_closeup": anchor_close,
+                "panels": ep_panels,
+                "choices": ep_choices,
+            })
+    return episodes_out
+
+
+def _append_director_corpus(record: dict):
+    """Persist structured (INI -> parsed episodes) director script pair to stories/director_corpus.jsonl."""
+    corpus_path = os.path.join(state.STORIES_DIR, "director_corpus.jsonl")
+    os.makedirs(state.STORIES_DIR, exist_ok=True)
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with _story_lock:
+        with open(corpus_path, "a", encoding="utf-8") as f:
+            f.write(line)
+
+
+def submit_director_ini(
+    ini_text: str,
+    reject_duplicate: bool = False,
+    duplicate_threshold: float = 0.45,
+    max_panels_per_ep: int = 6,
+    dry_run: bool = False,
+) -> dict:
+    """Parse raw .story.ini -> lint & BM25 dedup -> submit 1 or multiple chained episodes -> archive director.ini & corpus."""
+    parsed_eps = parse_director_ini(ini_text, max_panels_per_ep=max_panels_per_ep)
+
+    # Run pre-flight dedup across all chapters/chunks combined
+    first = parsed_eps[0]
+    combined_titles = " ".join(e["title"] for e in parsed_eps)
+    combined_themes = " ".join(e["theme"] for e in parsed_eps)
+    combined_takeaways = " ".join(e["takeaway"] for e in parsed_eps if e.get("takeaway"))
+    dup_check = check_topic_duplicate({
+        "title": combined_titles,
+        "theme": combined_themes,
+        "summary": first.get("summary") or "",
+        "takeaway": combined_takeaways,
+        "threshold": duplicate_threshold,
+        "limit": 3,
+    })
+
+    warnings: list[str] = []
+    for ei, ep_spec in enumerate(parsed_eps, start=1):
+        for p in ep_spec["panels"]:
+            if len(p["prompt"]) > 430:
+                warnings.append(f"ep{ei}.p{p['idx']}: prompt near 96-token budget ({len(p['prompt'])} chars)")
+            if not (p.get("dialogue") or "").strip():
+                warnings.append(f"ep{ei}.p{p['idx']}: missing Chinese DIALOGUE")
+            if _needs_english_speech(p):
+                warnings.append(f"ep{ei}.p{p['idx']}: SPEECH missing/non-English (will auto-translate)")
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "episode_count": len(parsed_eps),
+            "total_panels": sum(len(e["panels"]) for e in parsed_eps),
+            "warnings": warnings,
+            "duplicate_check": dup_check,
+            "episodes": parsed_eps,
+        }
+
+    if reject_duplicate and dup_check.get("duplicate"):
+        top = (dup_check.get("matches") or [{}])[0]
+        raise DuplicateTopicError(
+            f"选题疑似与既有剧集《{top.get('title', '')}》重复 (similarity={dup_check.get('max_similarity')})",
+            dup_check,
+        )
+
+    created_eps = []
+    parent_id = ""
+    for ep_spec in parsed_eps:
+        body = dict(ep_spec)
+        body["reject_duplicate"] = False
+        if parent_id:
+            body["parent_id"] = parent_id
+        created = submit_direct_script(body)
+        ep_id = created["id"]
+        ep_dir = os.path.join(state.STORIES_DIR, ep_id)
+        os.makedirs(ep_dir, exist_ok=True)
+        with open(os.path.join(ep_dir, "director.ini"), "w", encoding="utf-8") as f:
+            f.write(ini_text.strip() + "\n")
+        created_eps.append(created)
+        parent_id = ep_id
+
+    _append_director_corpus({
+        "ts": time.time(),
+        "episode_ids": [e["id"] for e in created_eps],
+        "series": first.get("series") or "",
+        "author": first.get("author") or "Lyra 亲笔",
+        "preset": first.get("preset") or "",
+        "kind": first.get("kind") or "essay",
+        "episode_count": len(created_eps),
+        "total_panels": sum(len(e["panels"]) for e in parsed_eps),
+        "raw_ini": ini_text.strip(),
+        "parsed": parsed_eps,
+    })
+
+    return {
+        "ok": True,
+        "dry_run": False,
+        "episode_count": len(created_eps),
+        "total_panels": sum(len(e["panels"]) for e in parsed_eps),
+        "warnings": warnings,
+        "duplicate_check": dup_check,
+        "episodes": created_eps,
+    }
+
+
 def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
     global _llm_last_call_ts
     base_url, api_key, model, min_interval = _resolve_llm_config()
@@ -1424,6 +1757,16 @@ def _upload_episodes_index_hf(token: str, repo_id: str, endpoint: str):
             endpoint=endpoint,
             commit_message=f"Update episodes_index.jsonl ({len(lines)} episodes)",
         )
+        corpus_path = os.path.join(state.STORIES_DIR, "director_corpus.jsonl")
+        if os.path.isfile(corpus_path) and os.path.getsize(corpus_path) > 10:
+            hf_uploader.upload_tar_shard(
+                token=token,
+                repo_id=repo_id,
+                local_tar_path=corpus_path,
+                repo_path="director_corpus.jsonl",
+                endpoint=endpoint,
+                commit_message="Update director_corpus.jsonl",
+            )
     finally:
         if os.path.isfile(idx_tmp):
             try:

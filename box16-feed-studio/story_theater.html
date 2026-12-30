@@ -95,6 +95,7 @@
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <a class="btn" href="/">← 返回 Feed 工坊</a>
+    <button onclick="toggleIniDrawer()">✍️ 导演 INI 直投</button>
     <button onclick="toggleLlmDrawer()">⚙ 导演 LLM 设置</button>
     <button onclick="refreshAll()">刷新</button>
   </div>
@@ -113,6 +114,17 @@
         <option value="6">6 镜/集</option>
       </select>
       <button class="primary" id="btnShoot" onclick="shootEpisode()">🎬 开拍一集</button>
+    </div>
+
+    <div id="iniDrawer" class="llm-drawer">
+      <div class="sub" style="margin-bottom:8px">直接粘贴 `.story.ini` 导演剧本（支持 `ANCHOR_CLOSEUP:`、`[CHAPTER N]` 超长多话自动分集、中英双语 `DIALOGUE:` + `SPEECH:`），提交后跳过小模型直接算图配音并归档原始剧本：</div>
+      <textarea id="iniScriptBox" rows="9" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#0b1220;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:9px" placeholder="TITLE: 标题&#10;PRESET: lyra_philosophy&#10;KIND: essay&#10;AUTHOR: Lyra 亲笔&#10;ANCHOR: ...&#10;ANCHOR_CLOSEUP: ...&#10;&#10;[PANEL 1]&#10;FRAMING: 35mm vertical full-body shot&#10;ACTION: ...&#10;MOOD: warm&#10;DIALOGUE: 中文台词&#10;SPEECH: Natural spoken English"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+        <label class="sub" style="display:inline-flex;align-items:center;gap:5px"><input id="iniRejectDup" type="checkbox" checked /> 撞题自动拦截</label>
+        <button onclick="submitIniScript(true)">🔍 预检 + BM25 查重</button>
+        <button class="primary" onclick="submitIniScript(false)" style="margin-left:auto">🎬 提交 INI 开拍</button>
+      </div>
+      <pre id="iniPreviewOut" class="sub" style="margin-top:8px;white-space:pre-wrap;display:none;background:#0b1220;padding:8px;border-radius:8px;border:1px solid var(--border)"></pre>
     </div>
 
     <div id="llmDrawer" class="llm-drawer">
@@ -268,6 +280,49 @@ function banner(msg, kind='') {
 }
 function toggleLlmDrawer() {
   document.getElementById('llmDrawer').classList.toggle('open');
+}
+function toggleIniDrawer() {
+  document.getElementById('iniDrawer').classList.toggle('open');
+}
+async function submitIniScript(dryRun) {
+  const ini = (document.getElementById('iniScriptBox')?.value || '').trim();
+  const out = document.getElementById('iniPreviewOut');
+  if (!ini) { banner('请先粘贴 INI 导演剧本', 'err'); return; }
+  try {
+    const r = await fetch('/api/stories/submit_ini', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        ini,
+        dry_run: !!dryRun,
+        reject_duplicate: !!document.getElementById('iniRejectDup')?.checked,
+      }),
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      if (out) { out.style.display = 'block'; out.textContent = JSON.stringify(d, null, 2); }
+      throw new Error(d.error || `HTTP ${r.status}`);
+    }
+    if (dryRun) {
+      const dup = d.duplicate_check || {};
+      const lines = [
+        `✅ 解析成功：将生成 ${d.episode_count} 集 / 共 ${d.total_panels} 镜`,
+        `🔍 BM25 查重：duplicate=${dup.duplicate} (max_sim=${dup.max_similarity})`,
+        ...(d.warnings || []).map(w => `⚠ ${w}`),
+      ];
+      if (out) { out.style.display = 'block'; out.textContent = lines.join('\n'); }
+      banner('INI 剧本预检完成', 'ok');
+    } else {
+      if (out) out.style.display = 'none';
+      document.getElementById('iniScriptBox').value = '';
+      document.getElementById('iniDrawer').classList.remove('open');
+      banner(`已提交 ${d.episode_count} 集（共 ${d.total_panels} 镜）开拍并归档剧本！`, 'ok');
+      const firstId = (d.episodes && d.episodes[0]) ? d.episodes[0].id : null;
+      refreshAll(firstId);
+    }
+  } catch (e) {
+    banner('INI 提交失败: ' + e.message, 'err');
+  }
 }
 function togglePromptDetail() {
   document.getElementById('promptDetail').classList.toggle('open');

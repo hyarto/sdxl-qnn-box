@@ -230,6 +230,19 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, story_engine.list_topics(limit=limit, kind=kind, preset=preset, include_error=include_error))
             return
 
+        if path == "/api/stories/corpus.jsonl":
+            cpath = os.path.join(state.STORIES_DIR, "director_corpus.jsonl")
+            if not os.path.isfile(cpath):
+                self._send(200, "application/x-ndjson; charset=utf-8", b"")
+                return
+            with open(cpath, "rb") as f:
+                data = f.read()
+            self._send(
+                200, "application/x-ndjson; charset=utf-8", data,
+                extra={"Content-Disposition": 'attachment; filename="director_corpus.jsonl"'},
+            )
+            return
+
         if path == "/api/stories":
             limit = max(1, min(200, int((qs.get("limit") or ["50"])[0])))
             self._json(200, {
@@ -617,6 +630,38 @@ class FeedHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if path == "/api/stories/submit_ini":
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            clen = int(self.headers.get("Content-Length", "0"))
+            raw_bytes = self.rfile.read(clen) if clen > 0 else b""
+            try:
+                if "application/json" in ctype:
+                    body_ini = json.loads(raw_bytes.decode("utf-8")) if raw_bytes else {}
+                    ini_text = str(body_ini.get("ini") or body_ini.get("script") or "")
+                    reject_dup = bool(body_ini.get("reject_duplicate", False))
+                    dup_th = float(body_ini.get("duplicate_threshold", 0.45))
+                    max_p = int(body_ini.get("max_panels_per_ep", 6))
+                    dry_run = bool(body_ini.get("dry_run", False))
+                else:
+                    qs_p = urllib.parse.parse_qs(parsed.query)
+                    ini_text = raw_bytes.decode("utf-8")
+                    reject_dup = (qs_p.get("reject_duplicate") or ["0"])[0] == "1"
+                    dup_th = float((qs_p.get("duplicate_threshold") or ["0.45"])[0])
+                    max_p = int((qs_p.get("max_panels_per_ep") or ["6"])[0])
+                    dry_run = (qs_p.get("dry_run") or ["0"])[0] == "1"
+                res = story_engine.submit_director_ini(
+                    ini_text,
+                    reject_duplicate=reject_dup,
+                    duplicate_threshold=dup_th,
+                    max_panels_per_ep=max_p,
+                    dry_run=dry_run,
+                )
+                self._json(200, res)
+            except story_engine.DuplicateTopicError as e:
+                self._json(409, {"error": str(e), **e.check})
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
         try:
             body = self._read_json()
         except Exception as e:
