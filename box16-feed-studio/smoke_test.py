@@ -300,6 +300,15 @@ def run_smoke(base: str) -> int:
         return f"dry_run=1ep/2p closeup_anchor=OK dup=False ({ms:.1f}ms)"
     check("POST /api/stories/submit_ini", t_submit_ini)
 
+    # 18. GET /api/stories/wishlist
+    def t_wishlist():
+        code, _, raw, ms = http_req(base, "GET", "/api/stories/wishlist")
+        assert code == 200, f"wishlist HTTP {code}: {raw[:200]}"
+        d = json.loads(raw)
+        assert d.get("ok") is True and isinstance(d.get("series"), list) and isinstance(d.get("items"), list)
+        return f"series={len(d['series'])} total={d.get('total')} done={d.get('done')} queued={d.get('queued')} ({ms:.1f}ms)"
+    check("GET /api/stories/wishlist", t_wishlist)
+
     print(f"\nSUMMARY: {passed} passed, {failed} failed (target={base})")
     return 0 if failed == 0 else 1
 

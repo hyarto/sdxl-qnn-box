@@ -8,7 +8,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 import hf_uploader
-from . import archiver, prompt_agent, state, story_engine, workers
+from . import archiver, prompt_agent, state, story_engine, wishlist_store, workers
 
 
 def get_summary_stats() -> dict:
@@ -230,6 +230,13 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, story_engine.list_topics(limit=limit, kind=kind, preset=preset, include_error=include_error))
             return
 
+        if path == "/api/stories/wishlist":
+            series_id = (qs.get("series") or [""])[0]
+            status_f = (qs.get("status") or [""])[0]
+            season_f = int((qs.get("season") or ["0"])[0] or "0")
+            self._json(200, wishlist_store.get_wishlist(series_id=series_id, status=status_f, season=season_f))
+            return
+
         if path == "/api/stories/corpus.jsonl":
             cpath = os.path.join(state.STORIES_DIR, "director_corpus.jsonl")
             if not os.path.isfile(cpath):
@@ -267,6 +274,15 @@ class FeedHandler(BaseHTTPRequestHandler):
             self.end_headers()
             with open(bpath, "rb") as f:
                 shutil.copyfileobj(f, self.wfile, length=65536)
+            return
+
+        if re.match(r"^/api/stories/wishlist/[a-zA-Z0-9_-]+$", path):
+            wid = path.split("/")[4]
+            res = wishlist_store.delete_wish(wid)
+            if not res:
+                self._json(404, {"error": "Wish not found"})
+                return
+            self._json(200, res)
             return
 
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
@@ -887,6 +903,48 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(500, {"error": str(e)})
             return
 
+        if path == "/api/stories/wishlist/add":
+            try:
+                self._json(200, wishlist_store.add_wish(body))
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
+        if path == "/api/stories/wishlist/series":
+            try:
+                self._json(200, wishlist_store.create_series(body))
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
+        if path == "/api/stories/wishlist/sync":
+            try:
+                self._json(200, wishlist_store.merge_wishlist(body))
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
+        if re.match(r"^/api/stories/wishlist/[a-zA-Z0-9_-]+/status$", path):
+            wid = path.split("/")[4]
+            try:
+                res = wishlist_store.update_wish_status(wid, body)
+                if not res:
+                    self._json(404, {"error": "Wish not found"})
+                    return
+                self._json(200, res)
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
+        if re.match(r"^/api/stories/wishlist/[a-zA-Z0-9_-]+/delete$", path):
+            wid = path.split("/")[4]
+            res = wishlist_store.delete_wish(wid)
+            if not res:
+                self._json(404, {"error": "Wish not found"})
+                return
+            self._json(200, res)
+            return
+
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/synthesize_tts$", path):
             ep_id = path.split("/")[3]
             try:
@@ -973,6 +1031,15 @@ class FeedHandler(BaseHTTPRequestHandler):
             self.end_headers()
             with open(bpath, "rb") as f:
                 shutil.copyfileobj(f, self.wfile, length=65536)
+            return
+
+        if re.match(r"^/api/stories/wishlist/[a-zA-Z0-9_-]+$", path):
+            wid = path.split("/")[4]
+            res = wishlist_store.delete_wish(wid)
+            if not res:
+                self._json(404, {"error": "Wish not found"})
+                return
+            self._json(200, res)
             return
 
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):

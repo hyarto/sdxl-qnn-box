@@ -337,7 +337,7 @@ def cmd_shoot(args):
     if getattr(args, "wish", ""):
         wish_ids = [w.strip() for w in args.wish.split(",") if w.strip()]
         rel_script = os.path.relpath(archived_path, HERE).replace("\\", "/")
-        _mark_wishes_from_episodes(wish_ids, eps, rel_script)
+        _mark_wishes_from_episodes(wish_ids, eps, rel_script, server=args.server)
 
     if not args.wait:
         return 0
@@ -509,7 +509,7 @@ def _save_wishlist(data: dict):
         f.write(md)
 
 
-def _mark_wishes_from_episodes(wish_ids: list[str], eps: list[dict], script_file: str):
+def _mark_wishes_from_episodes(wish_ids: list[str], eps: list[dict], script_file: str, server: str = ""):
     data = _load_wishlist()
     by_id = {it.get("id"): it for it in (data.get("items") or [])}
     today = time.strftime("%Y-%m-%d")
@@ -526,8 +526,33 @@ def _mark_wishes_from_episodes(wish_ids: list[str], eps: list[dict], script_file
         it["done_at"] = today
         changed += 1
         print(f"📌 Wishlist marked DONE: {wid} 《{it.get('title')}》 -> {ep_id}")
+        if server:
+            try:
+                _http_json(
+                    f"{server}/api/stories/wishlist/{urllib.parse.quote(wid)}/status",
+                    method="POST",
+                    body={"status": "done", "episode_id": ep_id, "script_file": script_file},
+                    timeout=10.0,
+                )
+            except Exception:
+                pass
     if changed:
         _save_wishlist(data)
+
+
+def _sync_wishlist_with_server(server: str) -> dict:
+    local = _load_wishlist()
+    code, res = _http_json(f"{server}/api/stories/wishlist/sync", method="POST", body=local, timeout=15.0)
+    if code != 200 or not res.get("ok"):
+        raise RuntimeError(f"Wishlist sync failed HTTP {code}: {res}")
+    merged = {
+        "version": 1,
+        "updated_at": res.get("updated_at") or time.strftime("%Y-%m-%d"),
+        "series": res.get("series") or local.get("series") or [],
+        "items": res.get("items") or local.get("items") or [],
+    }
+    _save_wishlist(merged)
+    return res
 
 
 def cmd_wish(args):
@@ -538,6 +563,15 @@ def cmd_wish(args):
     if action == "render":
         _save_wishlist(data)
         print(f"Rendered {WISHLIST_MD_PATH} ({len(items)} items)")
+        return 0
+
+    if action == "sync":
+        res = _sync_wishlist_with_server(args.server)
+        print(
+            f"✅ Two-way Wishlist sync @ {args.server}: total={res.get('total')} "
+            f"done={res.get('done')} queued={res.get('queued')} "
+            f"(server +{res.get('added', 0)} new, ~{res.get('updated', 0)} updated)"
+        )
         return 0
 
     if action == "list":
@@ -619,6 +653,10 @@ def cmd_wish(args):
         items.append(item)
         data["items"] = items
         _save_wishlist(data)
+        try:
+            _sync_wishlist_with_server(args.server)
+        except Exception:
+            pass
         print(f"✅ Added wish [{wid}] ({sid}) 《{args.title}》 -> updated {WISHLIST_MD_PATH}")
         return 0
 
@@ -736,6 +774,9 @@ def main():
 
     p_wr = wsub.add_parser("render", help="Regenerate WISHLIST.md from wishlist.json")
     p_wr.set_defaults(fn=cmd_wish)
+
+    p_wsy = wsub.add_parser("sync", help="Two-way sync local wishlist.json <-> Box .16 server")
+    p_wsy.set_defaults(fn=cmd_wish)
 
     p_tpl = sub.add_parser("template", help="Generate a blank .story.ini template")
     p_tpl.add_argument("kind", nargs="?", default="essay", choices=["essay", "story", "series"])
