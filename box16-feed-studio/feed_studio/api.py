@@ -238,6 +238,24 @@ class FeedHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/bundle\.zip$", path):
+            ep_id = path.split("/")[3]
+            bpath = story_engine.ensure_episode_bundle(ep_id)
+            if not bpath or not os.path.isfile(bpath):
+                self._json(404, {"error": "Episode bundle not available"})
+                return
+            sz = os.path.getsize(bpath)
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(sz))
+            self.send_header("Content-Disposition", f'attachment; filename="{ep_id}.zip"')
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            with open(bpath, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, length=65536)
+            return
+
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
             ep_id = path.split("/")[3]
             ep = story_engine.get_episode(ep_id)
@@ -388,7 +406,19 @@ class FeedHandler(BaseHTTPRequestHandler):
             parts = rel.split("/")
             if len(parts) == 2 and re.match(r"^[a-zA-Z0-9_-]+$", parts[0]):
                 ep_dir = os.path.join(state.STORIES_DIR, parts[0])
-                ctype = "image/webp" if parts[1].lower().endswith(".webp") else "image/png"
+                fn_low = parts[1].lower()
+                if fn_low.endswith(".webp"):
+                    ctype = "image/webp"
+                elif fn_low.endswith(".mp3"):
+                    ctype = "audio/mpeg"
+                elif fn_low.endswith(".wav"):
+                    ctype = "audio/wav"
+                elif fn_low.endswith(".json"):
+                    ctype = "application/json; charset=utf-8"
+                elif fn_low.endswith(".zip"):
+                    ctype = "application/zip"
+                else:
+                    ctype = "image/png"
                 self._serve_file(ep_dir, parts[1], ctype)
                 return
             self._json(404, {"error": "Story media not found"})
@@ -532,6 +562,21 @@ class FeedHandler(BaseHTTPRequestHandler):
                     cur["story"]["webp_quality"] = max(50, min(98, int(st_cfg["webp_quality"])))
                 if "max_episodes" in st_cfg:
                     cur["story"]["max_episodes"] = max(10, min(500, int(st_cfg["max_episodes"])))
+                if "tts_enabled" in st_cfg:
+                    cur["story"]["tts_enabled"] = bool(st_cfg["tts_enabled"])
+                for k in ("tts_url", "tts_voice", "tts_language", "hf_repo_id"):
+                    if k in st_cfg:
+                        cur["story"][k] = str(st_cfg[k]).strip()
+                if "tts_temperature" in st_cfg:
+                    cur["story"]["tts_temperature"] = max(0.1, min(1.5, float(st_cfg["tts_temperature"])))
+                if "local_raw_keep" in st_cfg:
+                    cur["story"]["local_raw_keep"] = max(0, min(200, int(st_cfg["local_raw_keep"])))
+                if "hf_archive_enabled" in st_cfg:
+                    cur["story"]["hf_archive_enabled"] = bool(st_cfg["hf_archive_enabled"])
+                if st_cfg.get("clear_hf_token"):
+                    cur["story"]["hf_token"] = ""
+                elif "hf_token" in st_cfg and str(st_cfg["hf_token"]).strip() and not state.is_masked(st_cfg["hf_token"]):
+                    cur["story"]["hf_token"] = str(st_cfg["hf_token"]).strip()
             state.save_config(cur)
             remote_url = (cur["hf"].get("remote_archiver_url") or "").strip().rstrip("/")
             if remote_url and isinstance(body.get("hf"), dict):
@@ -790,6 +835,37 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
             return
 
+        if path == "/api/stories/archive_all":
+            try:
+                self._json(200, story_engine.archive_all_ready_episodes())
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/synthesize_tts$", path):
+            ep_id = path.split("/")[3]
+            try:
+                res = story_engine.synthesize_episode_audio(
+                    ep_id,
+                    speeches_override=body.get("speeches"),
+                    force=bool(body.get("force", False)),
+                )
+                self._json(200, res)
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/archive$", path):
+            ep_id = path.split("/")[3]
+            try:
+                res = story_engine.archive_episode_to_hf(ep_id, force=bool(body.get("force", True)))
+                self._json(200 if res.get("ok") else 400, res)
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/star$", path):
             ep_id = path.split("/")[3]
             ep = story_engine.set_episode_starred(ep_id, bool(body.get("starred", True)))
@@ -836,6 +912,24 @@ class FeedHandler(BaseHTTPRequestHandler):
                 state.save_tasks_unlocked()
             self._json(200, {"ok": True, "deleted_id": tid})
             return
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/bundle\.zip$", path):
+            ep_id = path.split("/")[3]
+            bpath = story_engine.ensure_episode_bundle(ep_id)
+            if not bpath or not os.path.isfile(bpath):
+                self._json(404, {"error": "Episode bundle not available"})
+                return
+            sz = os.path.getsize(bpath)
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(sz))
+            self.send_header("Content-Disposition", f'attachment; filename="{ep_id}.zip"')
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            with open(bpath, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, length=65536)
+            return
+
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
             ep_id = path.split("/")[3]
             if not story_engine.delete_episode(ep_id):

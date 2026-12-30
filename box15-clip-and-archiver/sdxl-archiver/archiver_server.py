@@ -47,6 +47,7 @@ DEFAULT_CONFIG = {
     "hf": {
         "token": "",
         "repo_id": "",
+        "lyra_repo_id": "kelinslovk/lyra-salon-archive",
         "endpoint": "https://huggingface.co",
         "shard_min_images": 500,
         "shard_max_mb": 250,
@@ -267,6 +268,7 @@ def pull_and_compress_loop():
                         "webp_relpath": webp_rel,
                         "webp_bytes": webp_sz,
                         "orig_png_bytes": png_sz,
+                        "critic": it.get("critic") if isinstance(it.get("critic"), dict) else None,
                     }
                     with store_lock:
                         if iid not in staged_by_id:
@@ -338,10 +340,31 @@ def run_upload_cycle(force: bool = False) -> dict:
         if not all_staged:
             return {"ok": True, "skipped": True, "reason": "No staged WebP95 images"}
 
-        all_total_bytes = sum(int(it.get("webp_bytes") or 0) for it in all_staged)
         min_imgs = int(hf.get("shard_min_images", 500))
         max_mb_bytes = int(float(hf.get("shard_max_mb", 250)) * 1024 * 1024)
-        if not force and len(all_staged) < min_imgs and all_total_bytes < max_mb_bytes:
+        lyra_repo = (hf.get("lyra_repo_id") or "").strip()
+
+        # Route Lyra portrait tasks to dedicated Lyra Salon archive repo (portraits/), others to main repo (shards/)
+        buckets: dict[tuple[str, str], list[dict]] = {}
+        for it in all_staged:
+            tname_low = str(it.get("task_name") or "").lower()
+            if lyra_repo and "lyra" in tname_low:
+                key = (lyra_repo, "portraits")
+            else:
+                key = (hf["repo_id"], "shards")
+            buckets.setdefault(key, []).append(it)
+
+        chosen_key = None
+        chosen_list = None
+        for key, items_list in buckets.items():
+            b_bytes = sum(int(it.get("webp_bytes") or 0) for it in items_list)
+            if force or len(items_list) >= min_imgs or b_bytes >= max_mb_bytes:
+                chosen_key = key
+                chosen_list = items_list
+                break
+
+        if not chosen_list:
+            all_total_bytes = sum(int(it.get("webp_bytes") or 0) for it in all_staged)
             _prune_staging_if_needed(max_gb)
             return {
                 "ok": True,
@@ -349,9 +372,10 @@ def run_upload_cycle(force: bool = False) -> dict:
                 "reason": f"Staged {len(all_staged)} imgs / {all_total_bytes/1048576:.1f} MiB below threshold ({min_imgs} imgs / {max_mb_bytes/1048576:.0f} MiB)",
             }
 
+        target_repo, repo_prefix = chosen_key
         batch = []
         batch_bytes = 0
-        for it in all_staged:
+        for it in chosen_list:
             sz = int(it.get("webp_bytes") or 0)
             if batch and (batch_bytes + sz > max_mb_bytes or len(batch) >= 2000):
                 break
@@ -362,8 +386,8 @@ def run_upload_cycle(force: bool = False) -> dict:
         t_id = int(batch[0].get("task_id") or 0)
         t_name = batch[0].get("task_name") or "feed"
         ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
-        shard_name = f"{_slug(t_name)}_{ts}_{seq0:08d}-{seq1:08d}_webp{quality}.tar"
-        repo_path = f"shards/{shard_name}"
+        shard_name = f"{_slug(t_name)}_{ts}_{seq0:08d}-{seq1:08d}_scored_webp{quality}.tar"
+        repo_path = f"{repo_prefix}/{shard_name}"
         tar_path = os.path.join(SHARDS_TMP_DIR, shard_name)
 
         valid = []
@@ -397,6 +421,15 @@ def run_upload_cycle(force: bool = False) -> dict:
                     "model": str(it.get("model") or ""),
                     "created_at": float(it.get("created_at") or 0.0),
                     "attrs_json": json.dumps(it.get("attrs") or {}, ensure_ascii=False),
+                    "critic_grade": str((it.get("critic") or {}).get("grade") or ""),
+                    "critic_keep_score": round(float(it["critic"]["keep_score"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("keep_score") is not None else None,
+                    "critic_fused_c": round(float(it["critic"]["fused_c"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("fused_c") is not None else None,
+                    "critic_anat_a": round(float(it["critic"]["p_anat_a"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("p_anat_a") is not None else None,
+                    "critic_anat_b": round(float(it["critic"]["p_anat_b"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("p_anat_b") is not None else None,
+                    "critic_anat_c": round(float(it["critic"]["p_anat_c"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("p_anat_c") is not None else None,
+                    "critic_aes_a": round(float(it["critic"]["p_aes_a"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("p_aes_a") is not None else None,
+                    "critic_sho3": round(float(it["critic"]["p_sho3"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("p_sho3") is not None else None,
+                    "critic_leg3": round(float(it["critic"]["p_leg3"]), 4) if isinstance(it.get("critic"), dict) and it["critic"].get("p_leg3") is not None else None,
                 }
                 meta_bytes = json.dumps(meta_obj, ensure_ascii=False).encode("utf-8")
                 ti_json = tarfile.TarInfo(f"{stem}.json")
@@ -410,10 +443,10 @@ def run_upload_cycle(force: bool = False) -> dict:
             return {"ok": True, "skipped": True, "reason": "No existing staged WebP files on disk"}
 
         tar_sz = os.path.getsize(tar_path)
-        print(f"[sdxl-archiver] uploading {repo_path} ({len(valid)} WebP{quality} imgs, {tar_sz/1048576:.1f} MiB)...", flush=True)
+        print(f"[sdxl-archiver] uploading {target_repo}/{repo_path} ({len(valid)} WebP{quality} imgs, {tar_sz/1048576:.1f} MiB)...", flush=True)
         res = hf_uploader.upload_tar_shard(
             token=hf["token"],
-            repo_id=hf["repo_id"],
+            repo_id=target_repo,
             local_tar_path=tar_path,
             repo_path=repo_path,
             endpoint=hf.get("endpoint", "https://huggingface.co"),
@@ -425,7 +458,7 @@ def run_upload_cycle(force: bool = False) -> dict:
             "task_id": t_id,
             "shard_name": repo_path,
             "tar_bytes": tar_sz,
-            "hf_repo": hf["repo_id"],
+            "hf_repo": target_repo,
             "items": [{"id": iid, "member": member} for iid, _, member in valid],
         }
         for attempt in range(3):
@@ -528,6 +561,7 @@ def get_status() -> dict:
         "shard_min_images": int(cfg["hf"].get("shard_min_images", 500)),
         "shard_max_mb": int(cfg["hf"].get("shard_max_mb", 250)),
         "hf_repo_id": cfg["hf"].get("repo_id", ""),
+        "lyra_repo_id": cfg["hf"].get("lyra_repo_id", ""),
         "hf_enabled": bool(cfg["hf"].get("enabled", True)),
         "disk_free_gb": round(u.free / g, 1),
         "mem_available_mb": _mem_available_mb(),
@@ -585,7 +619,7 @@ class ArchiverHandler(BaseHTTPRequestHandler):
                 cur["source_url"] = str(body["source_url"]).strip()
             if isinstance(body.get("hf"), dict):
                 hf = body["hf"]
-                for k in ("repo_id", "endpoint"):
+                for k in ("repo_id", "lyra_repo_id", "endpoint"):
                     if k in hf:
                         cur["hf"][k] = str(hf[k]).strip()
                 if "token" in hf and str(hf["token"]).strip() and "***" not in str(hf["token"]):

@@ -248,6 +248,19 @@ def run_smoke(base: str) -> int:
         return f"topics={tp['count']} top_sim={top['similarity']} dup=True fresh=False ({ms2:.1f}ms)"
     check("Story BM25 search + dedup API", t_story_search)
 
+    # 16. Story Bundle ZIP download check
+    def t_story_bundle():
+        code, _, raw, _ = http_req(base, "GET", "/api/stories?limit=10")
+        assert code == 200
+        eps = json.loads(raw).get("episodes") or []
+        ready_ep = next((e for e in eps if e.get("bundle_url")), None)
+        assert ready_ep is not None, "no ready episode with bundle_url"
+        code2, hdrs2, raw2, ms2 = http_req(base, "GET", ready_ep["bundle_url"])
+        assert code2 == 200, f"bundle HTTP {code2}"
+        assert raw2[:4] == b"PK\x03\x04", "Not a valid ZIP header"
+        return f"200 ZIP ({len(raw2)/1024:.0f}KB, {ms2:.0f}ms)"
+    check("GET /api/stories/<id>/bundle.zip", t_story_bundle)
+
     print(f"\nSUMMARY: {passed} passed, {failed} failed (target={base})")
     return 0 if failed == 0 else 1
 

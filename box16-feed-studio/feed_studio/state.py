@@ -99,8 +99,17 @@ DEFAULT_CONFIG = {
         "min_llm_interval_s": 16.0,
         "default_panels": 4,
         "sr_priority": True,
-        "webp_quality": 88,
+        "webp_quality": 90,
         "max_episodes": 120,
+        "tts_enabled": True,
+        "tts_url": "http://192.168.124.15:18090",
+        "tts_voice": "lyra",
+        "tts_language": "english",
+        "tts_temperature": 0.85,
+        "local_raw_keep": 25,
+        "hf_archive_enabled": True,
+        "hf_repo_id": "kelinslovk/lyra-salon-archive",
+        "hf_token": "",
     },
 }
 
@@ -354,6 +363,8 @@ def get_public_config() -> dict:
     raw_story = cfg.get("story") or {}
     sc["has_llm_api_key"] = bool(raw_story.get("llm_api_key"))
     sc["llm_api_key"] = mask_secret(raw_story.get("llm_api_key", ""))
+    sc["has_hf_token"] = bool(raw_story.get("hf_token"))
+    sc["hf_token"] = mask_secret(raw_story.get("hf_token", ""))
     return pub
 
 
@@ -528,6 +539,25 @@ def encode_webp(png_path: str, webp_path: str, quality: int = 82) -> int:
     if r.returncode != 0 or not os.path.isfile(webp_path):
         raise RuntimeError(f"img2webp failed rc={r.returncode}: {r.stderr.strip()}")
     return os.path.getsize(webp_path)
+
+
+def encode_mp3(wav_path: str, mp3_path: str, bitrate_kbps: int = 96) -> int:
+    """Encode 24 kHz mono WAV to compact MP3 using GStreamer LAME on Box .16 (pure stdlib)."""
+    r = subprocess.run(
+        [
+            "gst-launch-1.0", "-q",
+            "filesrc", f"location={wav_path}", "!",
+            "wavparse", "!", "audioconvert", "!",
+            "lamemp3enc", "target=bitrate", f"bitrate={int(bitrate_kbps)}", "cbr=false", "!",
+            "filesink", f"location={mp3_path}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if r.returncode != 0 or not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 128:
+        raise RuntimeError(f"gst lamemp3enc failed rc={r.returncode}: {r.stderr.strip()[:200]}")
+    return os.path.getsize(mp3_path)
 
 
 def enforce_product_ring_buffer(max_bytes: int):

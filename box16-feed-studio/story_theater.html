@@ -159,11 +159,16 @@
             <div id="epSummary" class="sub" style="margin-top:3px">-</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="btnAudioToggle" onclick="toggleAudioAuto()">🔊 语音开</button>
+            <button id="btnReplayAudio" onclick="replayPanelAudio()" style="display:none">↻ 重听</button>
+            <a id="btnBundleDl" class="pill" style="display:none;text-decoration:none;align-items:center" download>⬇ Bundle</a>
+            <button id="btnArchiveHf" onclick="archiveCurrentHf()" style="display:none">☁️ 归档HF</button>
             <button id="btnStar" onclick="toggleStar()">☆ 收藏</button>
             <button onclick="togglePromptDetail()">查看分镜词</button>
             <button class="danger" onclick="deleteCurrent()">删除</button>
           </div>
         </div>
+        <audio id="vnAudio" preload="auto" style="display:none"></audio>
 
         <div class="vn-frame" id="vnFrame">
           <div class="vn-top">
@@ -183,6 +188,7 @@
               <span class="vn-mood" id="vnMood">warm</span>
             </div>
             <div class="vn-dialogue" id="vnDialogue"></div>
+            <div id="vnSpeech" style="font-size:12px;color:#c4b5fd;font-style:italic;margin-top:4px;line-height:1.45;display:none"></div>
           </div>
         </div>
 
@@ -212,6 +218,46 @@ let searchResults = null;
 let searchTimer = null;
 let currentEp = null;
 let currentPanelIdx = 0;
+let audioAutoPlay = true;
+let lastPlayedAudioUrl = '';
+
+function toggleAudioAuto() {
+  audioAutoPlay = !audioAutoPlay;
+  const b = document.getElementById('btnAudioToggle');
+  if (b) b.textContent = audioAutoPlay ? '🔊 语音开' : '🔇 静音';
+  const au = document.getElementById('vnAudio');
+  if (!audioAutoPlay && au) { au.pause(); }
+  else if (audioAutoPlay) { replayPanelAudio(); }
+}
+
+function replayPanelAudio() {
+  if (!currentEp) return;
+  const p = (currentEp.panels || [])[currentPanelIdx];
+  const au = document.getElementById('vnAudio');
+  if (!au || !p || !p.audio_url) return;
+  au.src = p.audio_url;
+  au.currentTime = 0;
+  au.play().catch(() => {});
+}
+
+async function archiveCurrentHf() {
+  if (!currentEp) return;
+  const b = document.getElementById('btnArchiveHf');
+  if (b) { b.disabled = true; b.textContent = '☁️ 上传中…'; }
+  try {
+    const r = await fetch(`/api/stories/${currentEp.id}/archive`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({force: true}),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || '归档失败');
+    banner(`已归档至 HF: ${d.hf_repo}/${d.hf_path}`, 'ok');
+    refreshAll(currentEp.id);
+  } catch (e) {
+    banner('HF 归档失败: ' + e.message, 'err');
+  } finally {
+    if (b) b.disabled = false;
+  }
+}
 
 const MOOD_LABELS = { warm:'☀️ 温暖', playful:'✨ 调侃', tender:'🌙 温柔', dry:'😏 吐槽', firm:'⚡ 干脆' };
 
@@ -408,6 +454,26 @@ function renderStage() {
   const tStr = t.total_s ? ` · LLM ${t.llm_s}s / 算图 ${t.render_s}s / VIP超分 ${t.sr_s}s` : '';
   document.getElementById('epSummary').textContent = (currentEp.summary || currentEp.stage_detail || '') + tStr;
   document.getElementById('btnStar').textContent = currentEp.starred ? '★ 已收藏' : '☆ 收藏';
+  const bdl = document.getElementById('btnBundleDl');
+  if (bdl) {
+    if (currentEp.bundle_url) {
+      bdl.href = currentEp.bundle_url;
+      bdl.style.display = 'inline-flex';
+      const mb = currentEp.bundle_bytes ? ` (${(currentEp.bundle_bytes/1048576).toFixed(1)}MB)` : '';
+      bdl.textContent = '⬇ Bundle' + mb;
+    } else {
+      bdl.style.display = 'none';
+    }
+  }
+  const bhf = document.getElementById('btnArchiveHf');
+  if (bhf) {
+    if (currentEp.status === 'ready') {
+      bhf.style.display = 'inline-block';
+      bhf.textContent = currentEp.hf_archived ? '☁️ 已归档' : '☁️ 归档HF';
+    } else {
+      bhf.style.display = 'none';
+    }
+  }
 
   const panels = currentEp.panels || [];
   if (currentPanelIdx >= panels.length) currentPanelIdx = Math.max(0, panels.length - 1);
@@ -437,8 +503,29 @@ function renderStage() {
     document.getElementById('vnSpeaker').textContent = p.speaker || 'Lyra';
     document.getElementById('vnMood').textContent = MOOD_LABELS[p.mood] || p.mood || 'warm';
     document.getElementById('vnDialogue').textContent = p.dialogue;
+    const spEl = document.getElementById('vnSpeech');
+    if (spEl) {
+      if (p.speech) { spEl.textContent = p.speech; spEl.style.display = 'block'; }
+      else { spEl.style.display = 'none'; }
+    }
   } else {
     sb.style.display = 'none';
+  }
+
+  const au = document.getElementById('vnAudio');
+  const repBtn = document.getElementById('btnReplayAudio');
+  if (repBtn) repBtn.style.display = (p && p.audio_url) ? 'inline-block' : 'none';
+  if (au) {
+    const targetAudio = (p && p.audio_url) ? p.audio_url : '';
+    if (!targetAudio) {
+      au.pause();
+      lastPlayedAudioUrl = '';
+    } else if (audioAutoPlay && targetAudio !== lastPlayedAudioUrl) {
+      lastPlayedAudioUrl = targetAudio;
+      au.src = targetAudio;
+      au.currentTime = 0;
+      au.play().catch(() => {});
+    }
   }
 
   document.getElementById('panelDots').innerHTML = panels.map((pp, i) =>

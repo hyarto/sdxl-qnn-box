@@ -23,6 +23,9 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
+
+import hf_uploader
 
 sys.path.insert(0, "/data/qwen_image_21")
 try:
@@ -140,6 +143,8 @@ _episodes: list[dict] = []
 
 _llm_rate_lock = threading.Lock()
 _llm_last_call_ts = 0.0
+_tts_lock = threading.Lock()
+_hf_story_lock = threading.Lock()
 
 story_runtime = {
     "worker_started": False,
@@ -190,11 +195,15 @@ def _episode_summary_view(ep: dict) -> dict:
     panels = ep.get("panels") or []
     ready_cnt = sum(1 for p in panels if p.get("status") == "ready")
     sr_cnt = sum(1 for p in panels if p.get("sr_applied"))
+    audio_cnt = sum(1 for p in panels if p.get("audio_url"))
     cover_url = ""
     for p in panels:
         if p.get("image_url"):
             cover_url = p["image_url"]
             break
+    ep_dir = os.path.join(state.STORIES_DIR, ep["id"])
+    raw_dir = os.path.join(ep_dir, "raw")
+    has_raw = os.path.isdir(raw_dir) and bool(os.listdir(raw_dir))
     return {
         "id": ep["id"],
         "title": ep.get("title") or "制作中…",
@@ -211,7 +220,15 @@ def _episode_summary_view(ep: dict) -> dict:
         "panel_count": int(ep.get("panel_count") or len(panels) or 4),
         "ready_panels": ready_cnt,
         "sr_panels": sr_cnt,
+        "audio_panels": audio_cnt,
+        "has_audio": audio_cnt > 0,
         "cover_url": cover_url,
+        "bundle_url": f"/api/stories/{ep['id']}/bundle.zip" if ready_cnt > 0 else "",
+        "bundle_bytes": int(ep.get("bundle_bytes") or 0),
+        "hf_archived": bool(ep.get("hf_archived", False)),
+        "hf_repo": ep.get("hf_repo") or "",
+        "hf_path": ep.get("hf_path") or "",
+        "has_raw": has_raw,
         "choices": ep.get("choices") or [],
         "parent_id": ep.get("parent_id") or "",
         "choice_taken": ep.get("choice_taken") or "",
@@ -322,6 +339,11 @@ def get_story_status() -> dict:
         "min_llm_interval_s": float(scfg.get("min_llm_interval_s", 16.0)),
         "sr_priority_queue_len": int(state.sr_state.get("priority_queue_len", 0)),
         "sr_priority_completed": int(state.sr_state.get("priority_completed", 0)),
+        "tts_enabled": bool(scfg.get("tts_enabled", True)),
+        "tts_url": str(scfg.get("tts_url") or "http://192.168.124.15:18090"),
+        "tts_voice": str(scfg.get("tts_voice") or "lyra"),
+        "hf_archive_enabled": bool(scfg.get("hf_archive_enabled", True)),
+        "hf_repo_id": str(scfg.get("hf_repo_id") or "kelinslovk/lyra-salon-archive"),
         "presets": [
             {"id": k, "label": v["label"], "kind": v.get("kind", "story"), "theme": v["theme"]}
             for k, v in STORY_PRESETS.items()
@@ -445,6 +467,7 @@ def submit_direct_script(body: dict) -> dict:
             "prompt": full_prompt,
             "speaker": str(rp.get("speaker") or "Lyra").strip()[:24],
             "dialogue": str(rp.get("dialogue") or "").strip()[:200],
+            "speech": str(rp.get("speech") or "").strip()[:320],
             "mood": mood,
             "status": "pending",
             "image_url": "",
@@ -454,6 +477,10 @@ def submit_direct_script(body: dict) -> dict:
             "sr_applied": False,
             "sr_npu_ms": "",
             "sr_wall_ms": 0.0,
+            "audio_status": "pending",
+            "audio_url": "",
+            "audio_bytes": 0,
+            "audio_dur_s": 0.0,
         })
 
     choices = [str(c).strip()[:48] for c in (body.get("choices") or []) if str(c).strip()][:2]
@@ -906,7 +933,7 @@ def _parse_storyboard_text(text: str) -> dict:
 
         m_panel = re.match(r"^(?:\[|#{1,4}\s*|\*\*)?\s*(?:PANEL|SHOT|镜|分镜)\s*#?(\d+)\s*(?:\]|\*\*|[:：].*)?$", clean, re.I)
         if m_panel:
-            cur = {"idx": int(m_panel.group(1)), "framing": "", "action": "", "speaker": "Lyra", "mood": "warm", "dialogue": ""}
+            cur = {"idx": int(m_panel.group(1)), "framing": "", "action": "", "speaker": "Lyra", "mood": "warm", "dialogue": "", "speech": ""}
             panels.append(cur)
             last_field = None
             continue
@@ -939,6 +966,8 @@ def _parse_storyboard_text(text: str) -> dict:
                     cur["mood"] = val; last_field = "mood"; continue
                 if key in ("dialogue", "line", "text", "台词", "对白", "旁白"):
                     cur["dialogue"] = val; last_field = "dialogue"; continue
+                if key in ("speech", "voice", "en", "english", "voice_en", "spoken", "语音", "英文", "配音"):
+                    cur["speech"] = val; last_field = "speech"; continue
                 if key in ("choice", "choice1", "choice2", "choice_1", "choice_2", "分支", "分支1", "分支2", "选项1", "选项2"):
                     if val:
                         choices.append(val)
@@ -951,7 +980,7 @@ def _parse_storyboard_text(text: str) -> dict:
                 summary = (summary + " " + clean).strip()
             elif cur is None and last_field == "takeaway":
                 takeaway = (takeaway + " " + clean).strip()
-            elif cur is not None and last_field in ("dialogue", "action", "framing"):
+            elif cur is not None and last_field in ("dialogue", "speech", "action", "framing"):
                 sep = "" if last_field == "dialogue" else " "
                 cur[last_field] = (cur[last_field] + sep + clean).strip()
 
@@ -1018,8 +1047,10 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
         "2. SHOT PROMPTS: In each `[PANEL N]` block, `FRAMING:` is 4-8 English words (include at least 1-2 full-body or seated-knee-up "
         "vertical shots so outfit, legwear, and shoes shine!), and `ACTION:` is 10-18 English words describing ONLY that panel's "
         "specific pose, gesture, and expression (do NOT repeat the full outfit or setting).\n"
-        "3. DIALOGUE: Write crisp, natural, intellectually alive Chinese `DIALOGUE:` (1-3 sentences, 25-85 Chinese chars) in Lyra's "
-        "warm, sharp, lightly playful, grounded companion voice. `SPEAKER:` is usually Lyra (or 旁白).\n"
+        "3. BILINGUAL DIALOGUE + SPEECH: For every panel, write BOTH:\n"
+        "   - `DIALOGUE:` crisp, natural, intellectually alive Chinese (1-3 sentences, 25-85 Chinese chars) in Lyra's warm, sharp, lightly playful companion voice.\n"
+        "   - `SPEECH:` natural spoken English expressing the exact same line for Lyra's English TTS voice acting (1-2 concise sentences, 14-36 English words, clean spoken prose with zero markdown, brackets, or emojis).\n"
+        "   `SPEAKER:` is usually Lyra (or 旁白).\n"
         "4. MOOD: `MOOD:` MUST be one of: warm, playful, tender, dry, firm.\n"
         "5. CHOICES: Provide `CHOICE1:` and `CHOICE2:` (2 intriguing Chinese follow-up topics or scene branches, 8-24 chars each).\n"
         "6. Keep everything tasteful, non-explicit editorial photography.\n"
@@ -1035,7 +1066,8 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
         "ACTION: <10-18 English words>\n"
         "SPEAKER: Lyra\n"
         "MOOD: warm\n"
-        "DIALOGUE: <1-3句有温度、有思考的中文台词>\n\n"
+        "DIALOGUE: <1-3句有温度、有思考的中文台词>\n"
+        "SPEECH: <1-2 sentences of natural spoken English for TTS>\n\n"
         "[PANEL 2]\n"
         "..."
     )
@@ -1097,6 +1129,7 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
             "prompt": full_prompt,
             "speaker": str(rp.get("speaker") or "Lyra").strip()[:24],
             "dialogue": str(rp.get("dialogue") or "").strip()[:200],
+            "speech": str(rp.get("speech") or "").strip()[:320],
             "mood": mood,
             "status": "pending",
             "image_url": "",
@@ -1106,7 +1139,16 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
             "sr_applied": False,
             "sr_npu_ms": "",
             "sr_wall_ms": 0.0,
+            "audio_status": "pending",
+            "audio_url": "",
+            "audio_bytes": 0,
+            "audio_dur_s": 0.0,
         })
+
+    # Fallback: if small LLM omitted valid English SPEECH on any panel, run 1 tiny batch translation call
+    if any(_needs_english_speech(p) for p in norm_panels):
+        extra_s = _translate_missing_speeches(norm_panels, ep.get("id") or "")
+        llm_s = round(llm_s + extra_s, 2)
 
     choices = [str(c).strip()[:40] for c in (parsed.get("choices") or []) if str(c).strip()][:2]
     if len(choices) < 2:
@@ -1121,6 +1163,425 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
         "choices": choices,
     }
     return script, model, llm_s
+
+
+def _clean_speech_for_tts(text: str) -> str:
+    s = (text or "").strip()
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    s = re.sub(r"[*_`#~<>]", "", s)
+    s = s.replace("—", ", ").replace("–", ", ")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:360]
+
+
+def _needs_english_speech(panel: dict) -> bool:
+    sp = _clean_speech_for_tts(panel.get("speech") or "")
+    if len(sp) < 8:
+        return True
+    ascii_letters = sum(1 for c in sp if "a" <= c.lower() <= "z")
+    return (ascii_letters / max(1, len(sp))) < 0.45
+
+
+def _translate_missing_speeches(panels: list[dict], ep_id: str = "") -> float:
+    """Single batched fallback LLM call to translate Chinese dialogues -> natural spoken English."""
+    global _llm_last_call_ts
+    missing = [(i, p) for i, p in enumerate(panels) if _needs_english_speech(p) and (p.get("dialogue") or "").strip()]
+    if not missing:
+        return 0.0
+    try:
+        base_url, api_key, model, min_interval = _resolve_llm_config()
+    except Exception:
+        return 0.0
+    with _llm_rate_lock:
+        wait_s = (_llm_last_call_ts + min_interval) - time.time()
+        if wait_s > 0:
+            if ep_id:
+                _update_ep(ep_id, stage_detail=f"补全英文配音台词，等待限流 {wait_s:.0f}s…")
+            time.sleep(wait_s)
+        _llm_last_call_ts = time.time()
+
+    prompt_lines = [
+        "Translate each numbered Chinese line below into natural, conversational spoken English "
+        "for Lyra (warm, sharp, lightly playful voice acting). Keep each line 1-2 crisp sentences, "
+        "no markdown, no quotes, no commentary. Output ONLY numbered lines in format `N: <English>`:\n"
+    ]
+    for i, p in missing:
+        prompt_lines.append(f"{i+1}: {p['dialogue']}")
+
+    t0 = time.time()
+    try:
+        txt = prompt_agent._call_chat_stream_or_sync(
+            base_url + "/chat/completions",
+            api_key,
+            model,
+            [
+                {"role": "system", "content": "You write crisp, natural spoken English voice lines for TTS. Output only `N: <line>` lines."},
+                {"role": "user", "content": "\n".join(prompt_lines)},
+            ],
+            max_tokens=900,
+            timeout=60,
+        )
+        txt = re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S | re.I).strip()
+        for raw_line in txt.splitlines():
+            m = re.match(r"^\s*\[?(\d+)\]?\s*[:：.\-]\s*(.+)$", raw_line.strip())
+            if not m:
+                continue
+            idx = int(m.group(1)) - 1
+            if 0 <= idx < len(panels):
+                cand = _clean_speech_for_tts(m.group(2).strip().strip('"').strip("'"))
+                if len(cand) >= 6:
+                    panels[idx]["speech"] = cand
+    except Exception as e:
+        print(f"[story] fallback speech translation failed: {e}", flush=True)
+    return round(time.time() - t0, 2)
+
+
+def _synthesize_panel_tts(ep_id: str, panel_idx_0: int, speech_text: str, mood: str, ep_dir: str, scfg: dict) -> dict:
+    """Synthesize a single panel's voice line on Box .15 Qwen3-TTS and encode compact MP3 + keep raw WAV."""
+    clean = _clean_speech_for_tts(speech_text)
+    if not clean:
+        return {"ok": False, "skipped": True, "reason": "empty speech"}
+    tts_url = str(scfg.get("tts_url") or "http://192.168.124.15:18090").rstrip("/")
+    voice = str(scfg.get("tts_voice") or "lyra").strip() or "lyra"
+    lang = str(scfg.get("tts_language") or "english").strip() or "english"
+    temp = float(scfg.get("tts_temperature", 0.85))
+    valid_emotions = {"warm", "playful", "tender", "dry", "firm", "neutral", "observational", "somber", "tense", "angry", "fearful", "uneasy"}
+    emo = (mood or "warm").strip().lower()
+    if emo not in valid_emotions:
+        emo = "warm"
+
+    raw_dir = os.path.join(ep_dir, "raw")
+    os.makedirs(raw_dir, exist_ok=True)
+    wav_path = os.path.join(raw_dir, f"panel_{panel_idx_0 + 1:02d}.wav")
+    mp3_name = f"panel_{panel_idx_0 + 1:02d}.mp3"
+    mp3_tmp = os.path.join(ep_dir, f".tmp_{panel_idx_0 + 1:02d}.mp3")
+    mp3_path = os.path.join(ep_dir, mp3_name)
+
+    req_body = json.dumps({
+        "input": clean,
+        "voice": voice,
+        "language": lang,
+        "emotion": emo,
+        "response_format": "wav",
+        "temperature": temp,
+    }).encode("utf-8")
+
+    t0 = time.time()
+    with _tts_lock:
+        req = urllib.request.Request(
+            f"{tts_url}/v1/audio/speech",
+            data=req_body,
+            headers={"Content-Type": "application/json", "User-Agent": "sdxl-feed/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=90.0) as r:
+            wav_bytes = r.read()
+
+    if len(wav_bytes) < 200:
+        raise RuntimeError(f"TTS returned tiny payload ({len(wav_bytes)}B)")
+    with open(wav_path, "wb") as f:
+        f.write(wav_bytes)
+    dur_s = round(max(0.1, (len(wav_bytes) - 44) / 48000.0), 2)
+
+    served_name = mp3_name
+    try:
+        audio_bytes = state.encode_mp3(wav_path, mp3_tmp, bitrate_kbps=96)
+        os.replace(mp3_tmp, mp3_path)
+    except Exception as enc_err:
+        print(f"[story] mp3 encode fallback to wav for {ep_id} p{panel_idx_0+1}: {enc_err}", flush=True)
+        served_name = f"panel_{panel_idx_0 + 1:02d}.wav"
+        shutil.copyfile(wav_path, os.path.join(ep_dir, served_name))
+        audio_bytes = len(wav_bytes)
+    finally:
+        if os.path.isfile(mp3_tmp):
+            try:
+                os.remove(mp3_tmp)
+            except Exception:
+                pass
+
+    audio_url = f"/media/stories/{ep_id}/{served_name}"
+    with _story_lock:
+        e = _find_episode_unlocked(ep_id)
+        if e and panel_idx_0 < len(e.get("panels") or []):
+            pobj = e["panels"][panel_idx_0]
+            pobj["speech"] = clean
+            pobj["audio_status"] = "ready"
+            pobj["audio_url"] = audio_url
+            pobj["audio_bytes"] = int(audio_bytes)
+            pobj["audio_dur_s"] = dur_s
+            e["updated_at"] = time.time()
+            _save_stories_unlocked()
+
+    return {"ok": True, "audio_url": audio_url, "audio_bytes": audio_bytes, "dur_s": dur_s, "wall_s": round(time.time() - t0, 2)}
+
+
+def build_episode_bundle(ep_id: str) -> str | None:
+    """Write stories/<ep_id>/episode.json and atomic ZIP_STORED bundle.zip for instant 1-shot mobile download."""
+    with _story_lock:
+        ep = _find_episode_unlocked(ep_id)
+        if not ep:
+            return None
+        ep_snap = json.loads(json.dumps(ep))
+        ep_snap.update(_episode_summary_view(ep))
+        ep_snap["panels"] = json.loads(json.dumps(ep.get("panels") or []))
+
+    ep_dir = os.path.join(state.STORIES_DIR, ep_id)
+    if not os.path.isdir(ep_dir):
+        return None
+
+    # Attach clean relative filenames for offline bundle playback
+    for p in ep_snap.get("panels") or []:
+        img_u = p.get("image_url") or ""
+        aud_u = p.get("audio_url") or ""
+        p["image_file"] = os.path.basename(img_u) if img_u else ""
+        p["audio_file"] = os.path.basename(aud_u) if aud_u else ""
+
+    manifest_path = os.path.join(ep_dir, "episode.json")
+    state.atomic_write_json(manifest_path, ep_snap)
+
+    zip_tmp = os.path.join(ep_dir, ".bundle.zip.tmp")
+    zip_dst = os.path.join(ep_dir, "bundle.zip")
+    with zipfile.ZipFile(zip_tmp, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.write(manifest_path, arcname="episode.json")
+        for p in ep_snap.get("panels") or []:
+            for key in ("image_file", "audio_file"):
+                fn = p.get(key) or ""
+                if fn:
+                    full = os.path.join(ep_dir, fn)
+                    if os.path.isfile(full):
+                        zf.write(full, arcname=fn)
+    os.replace(zip_tmp, zip_dst)
+    sz = os.path.getsize(zip_dst)
+    _update_ep(ep_id, bundle_bytes=int(sz))
+    return zip_dst
+
+
+def ensure_episode_bundle(ep_id: str) -> str | None:
+    ep_dir = os.path.join(state.STORIES_DIR, ep_id)
+    zip_dst = os.path.join(ep_dir, "bundle.zip")
+    if os.path.isfile(zip_dst) and os.path.getsize(zip_dst) > 128:
+        return zip_dst
+    return build_episode_bundle(ep_id)
+
+
+def _prune_old_raw_archives():
+    """Keep raw/ (lossless PNG + WAV) locally for latest N episodes; only prune older ones already archived on HF."""
+    cfg = state.load_config()
+    keep_n = max(0, int((cfg.get("story") or {}).get("local_raw_keep", 25)))
+    with _story_lock:
+        ready_eps = sorted(
+            [e for e in _episodes if e.get("status") == "ready"],
+            key=lambda x: float(x.get("created_at") or 0),
+            reverse=True,
+        )
+    for idx, ep in enumerate(ready_eps):
+        if idx < keep_n:
+            continue
+        if not ep.get("hf_archived"):
+            continue
+        raw_dir = os.path.join(state.STORIES_DIR, ep["id"], "raw")
+        if os.path.isdir(raw_dir):
+            try:
+                shutil.rmtree(raw_dir, ignore_errors=True)
+                print(f"[story] pruned local raw/ for HF-archived episode {ep['id']}", flush=True)
+            except Exception:
+                pass
+
+
+def _upload_episodes_index_hf(token: str, repo_id: str, endpoint: str):
+    """Upload refreshed episodes_index.jsonl to the HF dataset repo so all episodes are browsable."""
+    with _story_lock:
+        rows = sorted(
+            [e for e in _episodes if e.get("status") == "ready"],
+            key=lambda x: float(x.get("created_at") or 0),
+            reverse=True,
+        )
+        lines = []
+        for e in rows:
+            lines.append(json.dumps({
+                "id": e["id"],
+                "title": e.get("title") or "",
+                "preset": e.get("preset") or "",
+                "kind": e.get("kind") or "essay",
+                "author": e.get("author") or "",
+                "theme": e.get("theme") or "",
+                "summary": e.get("summary") or "",
+                "takeaway": e.get("takeaway") or "",
+                "panel_count": len(e.get("panels") or []),
+                "has_audio": any(p.get("audio_url") for p in (e.get("panels") or [])),
+                "hf_path": e.get("hf_path") or "",
+                "created_at": e.get("created_at") or 0,
+            }, ensure_ascii=False))
+    idx_tmp = os.path.join(state.SHARDS_TMP_DIR, "episodes_index.jsonl")
+    with open(idx_tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    try:
+        hf_uploader.upload_tar_shard(
+            token=token,
+            repo_id=repo_id,
+            local_tar_path=idx_tmp,
+            repo_path="episodes_index.jsonl",
+            endpoint=endpoint,
+            commit_message=f"Update episodes_index.jsonl ({len(lines)} episodes)",
+        )
+    finally:
+        if os.path.isfile(idx_tmp):
+            try:
+                os.remove(idx_tmp)
+            except Exception:
+                pass
+
+
+def archive_episode_to_hf(ep_id: str, force: bool = False) -> dict:
+    """Archive a complete Story Theater episode (WebP + MP3 + episode.json + lossless raw PNG/WAV) to HF."""
+    cfg = state.load_config()
+    scfg = cfg.get("story") or {}
+    hf = cfg.get("hf") or {}
+    if not force and not bool(scfg.get("hf_archive_enabled", True)):
+        return {"ok": False, "skipped": True, "error": "story.hf_archive_enabled is False"}
+    token = (scfg.get("hf_token") or hf.get("token") or "").strip()
+    repo_id = (scfg.get("hf_repo_id") or "kelinslovk/lyra-salon-archive").strip()
+    endpoint = (hf.get("endpoint") or "https://huggingface.co").strip()
+    if not token or not repo_id:
+        return {"ok": False, "error": "HF token or story.hf_repo_id not configured"}
+
+    ep_dir = os.path.join(state.STORIES_DIR, ep_id)
+    if not os.path.isdir(ep_dir):
+        return {"ok": False, "error": "Episode directory not found"}
+
+    with _hf_story_lock:
+        build_episode_bundle(ep_id)
+        with _story_lock:
+            ep = _find_episode_unlocked(ep_id)
+            if not ep:
+                return {"ok": False, "error": "Episode not found"}
+            if ep.get("hf_archived") and not force:
+                return {"ok": True, "skipped": True, "hf_repo": ep.get("hf_repo"), "hf_path": ep.get("hf_path")}
+            created_at = float(ep.get("created_at") or time.time())
+            title = ep.get("title") or ep_id
+
+        ym = time.strftime("%Y-%m", time.gmtime(created_at))
+        repo_path = f"stories/{ym}/{ep_id}.tar"
+        tar_path = os.path.join(state.SHARDS_TMP_DIR, f"story_{ep_id}.tar")
+        try:
+            with tarfile.open(tar_path, "w") as tf:
+                for fn in sorted(os.listdir(ep_dir)):
+                    if fn.startswith(".") or fn == "bundle.zip":
+                        continue
+                    full = os.path.join(ep_dir, fn)
+                    if os.path.isfile(full):
+                        tf.add(full, arcname=fn)
+                raw_dir = os.path.join(ep_dir, "raw")
+                if os.path.isdir(raw_dir):
+                    for fn in sorted(os.listdir(raw_dir)):
+                        full = os.path.join(raw_dir, fn)
+                        if os.path.isfile(full):
+                            tf.add(full, arcname=f"raw/{fn}")
+
+            tar_sz = os.path.getsize(tar_path)
+            print(f"[story] archiving {ep_id} -> {repo_id}/{repo_path} ({tar_sz/1048576:.2f} MiB)...", flush=True)
+            hf_uploader.upload_tar_shard(
+                token=token,
+                repo_id=repo_id,
+                local_tar_path=tar_path,
+                repo_path=repo_path,
+                endpoint=endpoint,
+                commit_message=f"Archive story {ep_id}: {title}",
+            )
+            _update_ep(
+                ep_id,
+                hf_archived=True,
+                hf_repo=repo_id,
+                hf_path=repo_path,
+                hf_archived_at=time.time(),
+            )
+            try:
+                _upload_episodes_index_hf(token, repo_id, endpoint)
+            except Exception as ie:
+                print(f"[story] index upload warning: {ie}", flush=True)
+            _prune_old_raw_archives()
+            return {"ok": True, "id": ep_id, "hf_repo": repo_id, "hf_path": repo_path, "tar_bytes": tar_sz}
+        except Exception as e:
+            print(f"[story] HF archive failed for {ep_id}: {e}", flush=True)
+            return {"ok": False, "error": str(e)}
+        finally:
+            if os.path.isfile(tar_path):
+                try:
+                    os.remove(tar_path)
+                except Exception:
+                    pass
+
+
+def _archive_episode_async(ep_id: str):
+    t = threading.Thread(target=archive_episode_to_hf, args=(ep_id, False), daemon=True, name=f"story-hf-{ep_id[:10]}")
+    t.start()
+
+
+def archive_all_ready_episodes() -> dict:
+    with _story_lock:
+        targets = [e["id"] for e in _episodes if e.get("status") == "ready" and not e.get("hf_archived")]
+    results = [archive_episode_to_hf(eid, force=False) for eid in targets]
+    ok_cnt = sum(1 for r in results if r.get("ok"))
+    return {"ok": True, "total": len(targets), "archived": ok_cnt, "results": results}
+
+
+def synthesize_episode_audio(ep_id: str, speeches_override: list[str] | None = None, force: bool = False) -> dict:
+    """Synthesize (or backfill) Lyra English TTS for all panels of an episode, rebuild bundle.zip, and re-archive."""
+    with _story_lock:
+        ep = _find_episode_unlocked(ep_id)
+        if not ep:
+            raise ValueError("Episode not found")
+        panels_copy = json.loads(json.dumps(ep.get("panels") or []))
+
+    if speeches_override and isinstance(speeches_override, list):
+        for i, sp in enumerate(speeches_override):
+            if i < len(panels_copy) and str(sp or "").strip():
+                panels_copy[i]["speech"] = _clean_speech_for_tts(str(sp))
+        with _story_lock:
+            e = _find_episode_unlocked(ep_id)
+            if e:
+                for i, p in enumerate(panels_copy):
+                    if i < len(e.get("panels") or []):
+                        e["panels"][i]["speech"] = p.get("speech") or ""
+                _save_stories_unlocked()
+
+    if any(_needs_english_speech(p) for p in panels_copy):
+        _translate_missing_speeches(panels_copy, ep_id)
+        with _story_lock:
+            e = _find_episode_unlocked(ep_id)
+            if e:
+                for i, p in enumerate(panels_copy):
+                    if i < len(e.get("panels") or []):
+                        e["panels"][i]["speech"] = p.get("speech") or ""
+                _save_stories_unlocked()
+
+    cfg = state.load_config()
+    scfg = cfg.get("story") or {}
+    ep_dir = os.path.join(state.STORIES_DIR, ep_id)
+    os.makedirs(ep_dir, exist_ok=True)
+
+    t0 = time.time()
+    ok_cnt = 0
+    errors = []
+    for i, p in enumerate(panels_copy):
+        if not force and p.get("audio_url") and os.path.isfile(os.path.join(ep_dir, os.path.basename(p["audio_url"]))):
+            ok_cnt += 1
+            continue
+        try:
+            r = _synthesize_panel_tts(ep_id, i, p.get("speech") or "", p.get("mood") or "warm", ep_dir, scfg)
+            if r.get("ok"):
+                ok_cnt += 1
+        except Exception as e:
+            errors.append(f"p{i+1}: {e}")
+            with _story_lock:
+                ep_live = _find_episode_unlocked(ep_id)
+                if ep_live and i < len(ep_live.get("panels") or []):
+                    ep_live["panels"][i]["audio_status"] = "error"
+                    _save_stories_unlocked()
+
+    build_episode_bundle(ep_id)
+    tts_s = round(time.time() - t0, 2)
+    return {"ok": True, "id": ep_id, "audio_panels": ok_cnt, "total_panels": len(panels_copy), "tts_s": tts_s, "errors": errors}
 
 
 def _update_ep(ep_id: str, **fields):
@@ -1293,13 +1754,52 @@ def _run_episode(ep_id: str):
             )
             print(f"[story] {ep_id} scripted '{script['title']}' ({len(script['panels'])} panels, llm={llm_s}s, model={llm_model})", flush=True)
 
+        # Kick off Box .15 Lyra TTS in parallel with .22 GPU rendering + .18 VIP SR (zero extra wall time!)
+        cfg = state.load_config()
+        scfg = cfg.get("story") or {}
+        ep_dir = os.path.join(state.STORIES_DIR, ep_id)
+        os.makedirs(ep_dir, exist_ok=True)
+        tts_enabled = bool(scfg.get("tts_enabled", True))
+        tts_stats = {"tts_s": 0.0, "ok": 0}
+        tts_thread = None
+        if tts_enabled:
+            def _tts_bg():
+                t_tts = time.time()
+                try:
+                    panels_for_tts = json.loads(json.dumps(script["panels"]))
+                    if any(_needs_english_speech(p) for p in panels_for_tts):
+                        _translate_missing_speeches(panels_for_tts, "")
+                        with _story_lock:
+                            e = _find_episode_unlocked(ep_id)
+                            if e:
+                                for idx_p, pp in enumerate(panels_for_tts):
+                                    if idx_p < len(e.get("panels") or []):
+                                        e["panels"][idx_p]["speech"] = pp.get("speech") or ""
+                                _save_stories_unlocked()
+                    for idx_p, pp in enumerate(panels_for_tts):
+                        sp = pp.get("speech") or ""
+                        if not sp.strip():
+                            continue
+                        try:
+                            r_tts = _synthesize_panel_tts(ep_id, idx_p, sp, pp.get("mood") or "warm", ep_dir, scfg)
+                            if r_tts.get("ok"):
+                                tts_stats["ok"] += 1
+                        except Exception as pe:
+                            print(f"[story] TTS panel {idx_p+1} failed for {ep_id}: {pe}", flush=True)
+                except Exception as te:
+                    print(f"[story] TTS background thread err for {ep_id}: {te}", flush=True)
+                tts_stats["tts_s"] = round(time.time() - t_tts, 2)
+
+            tts_thread = threading.Thread(target=_tts_bg, daemon=True, name=f"story-tts-{ep_id[:10]}")
+            tts_thread.start()
+
         # Stage 2: Render all panels coherently (.22 GPU batch preferred, .17 NPU fallback)
         prompts = [p["prompt"] for p in script["panels"]]
         reachable, loaded, _, _ = workers._gpu22_health()
         draining = state.gpu22_drain_event.is_set()
         if reachable and loaded and not draining:
             backend = "gpu22"
-            _update_ep(ep_id, backend=backend, stage_detail=f".16 Q4_K_S TE + .22 GPU 合批算图 ({len(prompts)} 镜)…")
+            _update_ep(ep_id, backend=backend, stage_detail=f".16 Q4_K_S TE + .22 GPU 合批算图 ({len(prompts)} 镜) + .15 并行配音…")
             raw_pngs, raw_w, raw_h, te_s, render_s = _render_panels_gpu22(prompts)
         else:
             backend = "npu17"
@@ -1307,11 +1807,10 @@ def _run_episode(ep_id: str):
             raw_pngs, raw_w, raw_h, te_s, render_s = _render_panels_npu17(prompts, ep_id)
 
         # Stage 3: Guaranteed VIP Priority SR on Box #5 .18 0.75B K20-100K!
-        ep_dir = os.path.join(state.STORIES_DIR, ep_id)
-        os.makedirs(ep_dir, exist_ok=True)
-        cfg = state.load_config()
-        webp_q = int((cfg.get("story") or {}).get("webp_quality", 88))
-        use_vip_sr = bool((cfg.get("story") or {}).get("sr_priority", True))
+        raw_dir = os.path.join(ep_dir, "raw")
+        os.makedirs(raw_dir, exist_ok=True)
+        webp_q = int(scfg.get("webp_quality", 90))
+        use_vip_sr = bool(scfg.get("sr_priority", True))
 
         _update_ep(
             ep_id,
@@ -1329,21 +1828,21 @@ def _run_episode(ep_id: str):
         def _make_callback(panel_idx_0: int):
             def _on_sr_done(final_png: bytes, out_w: int, out_h: int, meta: dict):
                 fname = f"panel_{panel_idx_0 + 1:02d}.webp"
-                tmp_png = os.path.join(ep_dir, f".tmp_{panel_idx_0 + 1:02d}.png")
+                raw_png_dst = os.path.join(raw_dir, f"panel_{panel_idx_0 + 1:02d}.png")
                 tmp_webp = os.path.join(ep_dir, f".tmp_{panel_idx_0 + 1:02d}.webp")
                 dst_webp = os.path.join(ep_dir, fname)
                 try:
-                    with open(tmp_png, "wb") as f:
+                    # Keep lossless SR PNG under raw/ for local raw retention & HF archival
+                    with open(raw_png_dst, "wb") as f:
                         f.write(final_png)
-                    webp_sz = state.encode_webp(tmp_png, tmp_webp, quality=webp_q)
+                    webp_sz = state.encode_webp(raw_png_dst, tmp_webp, quality=webp_q)
                     os.replace(tmp_webp, dst_webp)
                 finally:
-                    for p in (tmp_png, tmp_webp):
-                        if os.path.isfile(p):
-                            try:
-                                os.remove(p)
-                            except Exception:
-                                pass
+                    if os.path.isfile(tmp_webp):
+                        try:
+                            os.remove(tmp_webp)
+                        except Exception:
+                            pass
 
                 with done_lock:
                     done_count[0] += 1
@@ -1386,19 +1885,33 @@ def _run_episode(ep_id: str):
         if not done_ev.wait(timeout=max(120.0, n_total * 60.0)):
             raise RuntimeError("VIP SR timed out waiting for panels")
 
+        if tts_thread is not None:
+            tts_thread.join(timeout=120.0)
+
+        build_episode_bundle(ep_id)
         sr_s = round(time.time() - t_sr_start, 2)
         total_s = round(time.time() - t_all, 2)
+        tts_tag = f" · 🎙 {tts_stats['ok']}/{n_total} 配音" if tts_enabled else ""
         _update_ep(
             ep_id,
             status="ready",
-            stage_detail=f"成片完成（{n_total} 镜全员 2x 超分 · 总耗时 {total_s:.1f}s）",
+            stage_detail=f"成片完成（{n_total} 镜 2x 超分{tts_tag} · 总耗时 {total_s:.1f}s）",
             error="",
-            timings={"llm_s": llm_s, "te_s": te_s, "render_s": render_s, "sr_s": sr_s, "total_s": total_s},
+            timings={
+                "llm_s": llm_s,
+                "te_s": te_s,
+                "render_s": render_s,
+                "sr_s": sr_s,
+                "tts_s": tts_stats["tts_s"],
+                "total_s": total_s,
+            },
         )
         story_runtime["last_error"] = None
+        if bool(scfg.get("hf_archive_enabled", True)):
+            _archive_episode_async(ep_id)
         print(
             f"[story] {ep_id} READY '{script['title']}' backend={backend} "
-            f"llm={llm_s}s te={te_s}s render={render_s}s sr_vip={sr_s}s total={total_s}s",
+            f"llm={llm_s}s te={te_s}s render={render_s}s sr_vip={sr_s}s tts={tts_stats['tts_s']}s total={total_s}s",
             flush=True,
         )
     except Exception as e:
