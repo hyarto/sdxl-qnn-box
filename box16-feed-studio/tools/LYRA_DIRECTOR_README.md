@@ -14,7 +14,7 @@ python d:\aidatabox\lyra_scripts\lyra_director.py search 博尔赫斯 地图
 # 3. 生成空白剧本模板（essay / story / series）
 python d:\aidatabox\lyra_scripts\lyra_director.py template series -o d:\aidatabox\lyra_scripts\draft.story.ini
 
-# 4. 预检（语法 + 96-token 提示词检查 + 特写锚点检查 + 实时 BM25 查重，不真正排片）
+# 4. 预检（语法 + 160-token 提示词检查 + 特写锚点检查 + 实时 BM25 查重，不真正排片）
 python d:\aidatabox\lyra_scripts\lyra_director.py check d:\aidatabox\lyra_scripts\draft.story.ini
 
 # 5. 正式提交开拍并等待全部出片 + 归档原始剧本与训练语料

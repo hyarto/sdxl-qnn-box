@@ -18,7 +18,7 @@ try:
     from te_guard import check_te_items_finite, clamp_prompt_for_te, heal_te_services
 except ImportError:
     def check_te_items_finite(items): return True, "ok"
-    def clamp_prompt_for_te(p, max_chars=480): return p
+    def clamp_prompt_for_te(p, max_chars=640): return p
     def heal_te_services(reason, te_url=""): return False
 
 from . import prompt_agent, sr_worker, state

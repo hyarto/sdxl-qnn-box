@@ -26,7 +26,7 @@ TE_URL = os.environ.get("TE_URL", "http://127.0.0.1:18082").rstrip("/")
 DIT_URL = os.environ.get("DIT_URL", "http://192.168.124.17:18081").rstrip("/")
 BATCH_MAX = int(os.environ.get("TE_BATCH_MAX", "4"))
 BATCH_WINDOW_S = float(os.environ.get("TE_BATCH_WINDOW_S", "0.15"))
-DIT_MAX_COND_TOKENS = int(os.environ.get("DIT_MAX_COND_TOKENS", "96"))
+DIT_MAX_COND_TOKENS = int(os.environ.get("DIT_MAX_COND_TOKENS", "160"))
 GPU22_URL = os.environ.get("GPU22_URL", "http://192.168.124.22:18210").rstrip("/")
 CONSOLE_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "console.html")
 

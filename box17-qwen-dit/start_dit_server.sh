@@ -10,8 +10,8 @@ done
 export GGML_RPC_FORCE_MEM_MB=2800
 export GGML_RPC_CPU_OPS=ROPE,GET_ROWS
 export SD_KEEP_COMPUTE_WORKSPACE=1
-export SD_QWEN3VL_PAD_TOKENS=128
-export SD_QWEN21_PAD_TOKENS=96
+export SD_QWEN3VL_PAD_TOKENS=192
+export SD_QWEN21_PAD_TOKENS=160
 export SD_ASYNC_TE_THREADS=8
 exec /data/qwen_image_21/bin/sd-server \
   -l 0.0.0.0 --listen-port 18081 -t 8 --diffusion-fa \

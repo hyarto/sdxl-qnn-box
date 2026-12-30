@@ -32,7 +32,7 @@ try:
     from te_guard import check_te_items_finite, clamp_prompt_for_te, heal_te_services
 except ImportError:
     def check_te_items_finite(items): return True, "ok"
-    def clamp_prompt_for_te(p, max_chars=480): return p
+    def clamp_prompt_for_te(p, max_chars=640): return p
     def heal_te_services(reason, te_url=""): return False
 
 from . import prompt_agent, sr_worker, state, workers
@@ -452,10 +452,10 @@ def submit_direct_script(body: dict) -> dict:
         action = str(rp.get("action") or "").strip().rstrip(",")
         explicit_prompt = str(rp.get("prompt") or "").strip()
         if explicit_prompt:
-            full_prompt = clamp_prompt_for_te(explicit_prompt, max_chars=460)
+            full_prompt = clamp_prompt_for_te(explicit_prompt, max_chars=640)
         else:
             full_prompt = clamp_prompt_for_te(
-                f"Candid 35mm photo, {framing}, {anchor}, {action}".strip(", "), max_chars=460
+                f"Candid 35mm photo, {framing}, {anchor}, {action}".strip(", "), max_chars=640
             )
         mood = str(rp.get("mood") or "warm").strip().lower()
         if mood not in valid_moods:
@@ -1196,10 +1196,10 @@ def parse_director_ini(ini_text: str, max_panels_per_ep: int = 6) -> list[dict]:
                 use_anchor = anchor_close if (is_closeup and anchor_close) else anchor_full
                 explicit_prompt = (rp.get("prompt") or "").strip()
                 if explicit_prompt:
-                    full_prompt = clamp_prompt_for_te(explicit_prompt, max_chars=460)
+                    full_prompt = clamp_prompt_for_te(explicit_prompt, max_chars=640)
                 else:
                     full_prompt = clamp_prompt_for_te(
-                        f"Candid 35mm photo, {framing}, {use_anchor}, {action}".strip(", "), max_chars=460
+                        f"Candid 35mm photo, {framing}, {use_anchor}, {action}".strip(", "), max_chars=640
                     )
                 ep_panels.append({
                     "idx": pi,
@@ -1268,8 +1268,8 @@ def submit_director_ini(
     warnings: list[str] = []
     for ei, ep_spec in enumerate(parsed_eps, start=1):
         for p in ep_spec["panels"]:
-            if len(p["prompt"]) > 430:
-                warnings.append(f"ep{ei}.p{p['idx']}: prompt near 96-token budget ({len(p['prompt'])} chars)")
+            if len(p["prompt"]) > 600:
+                warnings.append(f"ep{ei}.p{p['idx']}: prompt near 160-token budget ({len(p['prompt'])} chars)")
             if not (p.get("dialogue") or "").strip():
                 warnings.append(f"ep{ei}.p{p['idx']}: missing Chinese DIALOGUE")
             if _needs_english_speech(p):
@@ -1450,8 +1450,8 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
     for i, rp in enumerate(raw_panels[:n_panels], start=1):
         framing = str(rp.get("framing") or "50mm vertical portrait").strip().rstrip(",")
         action = str(rp.get("action") or "smiling warmly at camera").strip().rstrip(",")
-        # Put framing first so even 96-token NPU fallback keeps framing + anchor intact
-        full_prompt = clamp_prompt_for_te(f"Candid 35mm photo, {framing}, {anchor}, {action}", max_chars=460)
+        # Put framing first so 160-token NPU fallback & GPU both keep framing + anchor intact
+        full_prompt = clamp_prompt_for_te(f"Candid 35mm photo, {framing}, {anchor}, {action}", max_chars=640)
         mood = str(rp.get("mood") or "warm").strip().lower()
         if mood not in valid_moods:
             mood = "warm"

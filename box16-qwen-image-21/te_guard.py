@@ -17,7 +17,7 @@ LOCK_PATH = "/tmp/qwen_te_heal.lock"
 COOLDOWN_PATH = "/tmp/qwen_te_heal.ts"
 HEAL_COOLDOWN_S = 30.0
 LOCK_STALE_S = 90.0
-DEFAULT_MAX_CHARS = int(os.environ.get("TE_PROMPT_MAX_CHARS", "480"))
+DEFAULT_MAX_CHARS = int(os.environ.get("TE_PROMPT_MAX_CHARS", "640"))
 
 
 def clamp_prompt_for_te(prompt: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
@@ -48,8 +48,8 @@ def clamp_prompt_for_te(prompt: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
 def clamp_te_items_tokens(items: list[dict], max_tokens: int) -> tuple[list[dict], list[tuple[int, int]]]:
     """Slice FP16/BF16/F32 conditioning tensors to at most max_tokens along dim 1.
 
-    Box .17 runs sd-server with SD_KEEP_COMPUTE_WORKSPACE=1 and SD_QWEN21_PAD_TOKENS=96.
-    Any conditioning tensor with shape[1] > 96 enlarges the DiT graph sequence length and
+    Box .17 runs sd-server with SD_KEEP_COMPUTE_WORKSPACE=1 and SD_QWEN21_PAD_TOKENS=160.
+    Any conditioning tensor with shape[1] > 160 enlarges the DiT graph sequence length and
     corrupts the pinned Triple-HTP0 RPC compute workspace for all subsequent renders.
     GGML tensor layout is shape=[hidden_dim, n_tokens] with hidden_dim contiguous (innermost),
     so token t occupies bytes [t * hidden_dim * elem_bytes : (t + 1) * hidden_dim * elem_bytes].
