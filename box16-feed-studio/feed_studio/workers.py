@@ -128,7 +128,7 @@ def worker_loop(worker_idx: int, switch_lock: threading.Lock, last_checked: list
                 }
                 state.items_db.insert_item(rec)
 
-            state.enforce_product_ring_buffer(int(cfg["product"].get("max_bytes", 8 * 1024 * 1024 * 1024)))
+            state.enforce_product_ring_buffer(int(cfg["product"].get("max_bytes", 16 * 1024 * 1024 * 1024)))
             state.critic_event.set()
             state.archive_event.set()
 
@@ -499,7 +499,7 @@ def gpu22_collector_loop():
             ingested = len(new_recs)
             if new_recs:
                 state.items_db.insert_items_batch(new_recs)
-                state.enforce_product_ring_buffer(int(cfg["product"].get("max_bytes", 8 * 1024 * 1024 * 1024)))
+                state.enforce_product_ring_buffer(int(cfg["product"].get("max_bytes", 16 * 1024 * 1024 * 1024)))
                 state.critic_event.set()
                 state.archive_event.set()
 

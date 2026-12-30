@@ -67,7 +67,7 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "remote_archiver_url": "",
     },
-    "product": {"max_bytes": 8 * 1024 * 1024 * 1024, "webp_quality": 82},
+    "product": {"max_bytes": 16 * 1024 * 1024 * 1024, "webp_quality": 82},
     "worker": {"running": False, "concurrency": 2, "cooldown_s": 0.1},
     "critic": {
         "enabled": True,

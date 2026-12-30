@@ -89,7 +89,7 @@ def publish_item(
         }
         state.items_db.insert_item(rec)
 
-    state.enforce_product_ring_buffer(int(cfg["product"].get("max_bytes", 8 * 1024 * 1024 * 1024)))
+    state.enforce_product_ring_buffer(int(cfg["product"].get("max_bytes", 16 * 1024 * 1024 * 1024)))
     state.prune_png_staging_if_needed(float(cfg["hf"].get("local_png_max_gb", 10.0)))
     state.critic_event.set()
     state.archive_event.set()
