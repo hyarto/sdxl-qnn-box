@@ -1811,11 +1811,20 @@ def _prune_old_raw_archives():
                 pass
 
 
+_last_corpus_upload_size = -1
+
+
 def _upload_episodes_index_hf(token: str, repo_id: str, endpoint: str):
-    """Upload refreshed episodes_index.jsonl to the HF dataset repo so all episodes are browsable."""
+    """Upload refreshed episodes_index.jsonl to the HF dataset repo (only episodes truly archived on HF)."""
+    global _last_corpus_upload_size
     with _story_lock:
         rows = sorted(
-            [e for e in _episodes if e.get("status") == "ready"],
+            [
+                e for e in _episodes
+                if e.get("status") == "ready"
+                and e.get("hf_archived")
+                and (e.get("hf_path") or "").strip()
+            ],
             key=lambda x: float(x.get("created_at") or 0),
             reverse=True,
         )
@@ -1832,7 +1841,7 @@ def _upload_episodes_index_hf(token: str, repo_id: str, endpoint: str):
                 "takeaway": e.get("takeaway") or "",
                 "panel_count": len(e.get("panels") or []),
                 "has_audio": any(p.get("audio_url") for p in (e.get("panels") or [])),
-                "hf_path": e.get("hf_path") or "",
+                "hf_path": (e.get("hf_path") or "").strip(),
                 "created_at": e.get("created_at") or 0,
             }, ensure_ascii=False))
     idx_tmp = os.path.join(state.SHARDS_TMP_DIR, "episodes_index.jsonl")
@@ -1845,18 +1854,21 @@ def _upload_episodes_index_hf(token: str, repo_id: str, endpoint: str):
             local_tar_path=idx_tmp,
             repo_path="episodes_index.jsonl",
             endpoint=endpoint,
-            commit_message=f"Update episodes_index.jsonl ({len(lines)} episodes)",
+            commit_message=f"Update episodes_index.jsonl ({len(lines)} archived episodes)",
         )
         corpus_path = os.path.join(state.STORIES_DIR, "director_corpus.jsonl")
-        if os.path.isfile(corpus_path) and os.path.getsize(corpus_path) > 10:
-            hf_uploader.upload_tar_shard(
-                token=token,
-                repo_id=repo_id,
-                local_tar_path=corpus_path,
-                repo_path="director_corpus.jsonl",
-                endpoint=endpoint,
-                commit_message="Update director_corpus.jsonl",
-            )
+        if os.path.isfile(corpus_path):
+            csz = os.path.getsize(corpus_path)
+            if csz > 10 and csz != _last_corpus_upload_size:
+                hf_uploader.upload_tar_shard(
+                    token=token,
+                    repo_id=repo_id,
+                    local_tar_path=corpus_path,
+                    repo_path="director_corpus.jsonl",
+                    endpoint=endpoint,
+                    commit_message="Update director_corpus.jsonl",
+                )
+                _last_corpus_upload_size = csz
     finally:
         if os.path.isfile(idx_tmp):
             try:
@@ -2354,8 +2366,36 @@ def _run_episode(ep_id: str):
         print(f"[story] {ep_id} ERROR: {err_msg}", flush=True)
 
 
+def _hf_archive_retry_loop():
+    """Periodically backfill any ready episodes whose initial HF upload failed (e.g. transient proxy blip)."""
+    time.sleep(90.0)
+    while True:
+        try:
+            cfg = state.load_config()
+            scfg = cfg.get("story") or {}
+            if bool(scfg.get("hf_archive_enabled", True)):
+                with _story_lock:
+                    pending = sorted(
+                        [e for e in _episodes if e.get("status") == "ready" and not e.get("hf_archived")],
+                        key=lambda x: float(x.get("created_at") or 0),
+                    )
+                    pending_ids = [e["id"] for e in pending]
+                if pending_ids:
+                    print(f"[story] HF retry sweep: {len(pending_ids)} unarchived ready episode(s)", flush=True)
+                for eid in pending_ids:
+                    res = archive_episode_to_hf(eid, force=False)
+                    if not res.get("ok"):
+                        # Network/proxy likely still unreachable — abort sweep and retry later
+                        break
+                    time.sleep(2.0)
+        except Exception as e:
+            print(f"[story] HF retry sweep err: {e}", flush=True)
+        time.sleep(300.0)
+
+
 def story_worker_loop():
     story_runtime["worker_started"] = True
+    threading.Thread(target=_hf_archive_retry_loop, daemon=True, name="story-hf-retry").start()
     print("[story] Story Theater background worker started", flush=True)
     while True:
         with _story_cond:
