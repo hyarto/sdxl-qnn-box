@@ -134,9 +134,13 @@
 
   <section class="theater-grid">
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <strong style="font-size:14px">剧集书架</strong>
         <span id="epCount" class="sub">0 集</span>
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:10px">
+        <input id="storySearchInput" type="text" placeholder="🔍 BM25 搜选题 / 关键词防重（如：博尔赫斯、量子）" oninput="onSearchInput()" style="flex:1;padding:6px 10px;font-size:12px" />
+        <button id="btnClearSearch" onclick="clearSearch()" style="display:none;padding:6px 10px;font-size:12px">✕</button>
       </div>
       <div id="epList" class="ep-list"></div>
     </div>
@@ -204,6 +208,8 @@
 let presets = [];
 let selectedPreset = 'lyra_philosophy';
 let episodes = [];
+let searchResults = null;
+let searchTimer = null;
 let currentEp = null;
 let currentPanelIdx = 0;
 
@@ -301,24 +307,60 @@ function statusBadge(ep) {
   return `<span class="badge busy">${map[ep.status] || ep.status}</span>`;
 }
 
-function renderEpisodeList() {
-  document.getElementById('epCount').textContent = `${episodes.length} 集`;
-  const el = document.getElementById('epList');
-  if (!episodes.length) {
-    el.innerHTML = '<div class="sub" style="padding:18px 6px;text-align:center">还没有剧集，点上方「🎬 开拍一集」开始第一话！</div>';
+function onSearchInput() {
+  const q = (document.getElementById('storySearchInput')?.value || '').trim();
+  const clr = document.getElementById('btnClearSearch');
+  if (clr) clr.style.display = q ? 'inline-block' : 'none';
+  if (searchTimer) clearTimeout(searchTimer);
+  if (!q) {
+    searchResults = null;
+    renderEpisodeList();
     return;
   }
-  el.innerHTML = episodes.map(ep => {
+  searchTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`/api/stories/search?q=${encodeURIComponent(q)}&limit=30`);
+      if (!r.ok) return;
+      const d = await r.json();
+      searchResults = d.matches || [];
+      renderEpisodeList();
+    } catch (e) {}
+  }, 200);
+}
+
+function clearSearch() {
+  const inp = document.getElementById('storySearchInput');
+  if (inp) inp.value = '';
+  const clr = document.getElementById('btnClearSearch');
+  if (clr) clr.style.display = 'none';
+  searchResults = null;
+  renderEpisodeList();
+}
+
+function renderEpisodeList() {
+  const list = searchResults !== null ? searchResults : episodes;
+  document.getElementById('epCount').textContent = searchResults !== null ? `命中 ${list.length} 集` : `${episodes.length} 集`;
+  const el = document.getElementById('epList');
+  if (!list.length) {
+    el.innerHTML = searchResults !== null
+      ? '<div class="sub" style="padding:18px 6px;text-align:center">没有撞题的既有剧集，这个选题很新鲜！</div>'
+      : '<div class="sub" style="padding:18px 6px;text-align:center">还没有剧集，点上方「🎬 开拍一集」开始第一话！</div>';
+    return;
+  }
+  el.innerHTML = list.map(ep => {
     const active = currentEp && currentEp.id === ep.id;
     const thumb = ep.cover_url
       ? `<img class="ep-thumb" src="${ep.cover_url}" alt="cover" />`
       : `<div class="ep-thumb">${ep.status==='error'?'⚠️':'🎞️'}</div>`;
+    const scoreBadge = (searchResults !== null && ep.similarity > 0)
+      ? `<span class="badge" style="color:${ep.is_likely_duplicate?'#fca5a5':'#86efac'};border-color:${ep.is_likely_duplicate?'rgba(248,113,113,.45)':'rgba(134,239,172,.35)'}">相关 ${(ep.similarity*100).toFixed(0)}%</span>`
+      : '';
     return `
       <div class="ep-card ${active?'active':''}" onclick="selectEpisode('${ep.id}')">
         ${thumb}
         <div class="ep-meta">
           <div class="ep-title">${ep.starred?'★ ':''}第${ep.episode_num}话 · ${esc(ep.title)}</div>
-          <div class="ep-sub">${statusBadge(ep)}${ep.author?`<span class="badge" style="color:#f9a8d4;border-color:rgba(255,111,165,.35)">${esc(ep.author)}</span>`:''}<span>${ep.backend || ''}</span></div>
+          <div class="ep-sub">${statusBadge(ep)}${scoreBadge}${ep.author?`<span class="badge" style="color:#f9a8d4;border-color:rgba(255,111,165,.35)">${esc(ep.author)}</span>`:''}<span>${ep.backend || ''}</span></div>
           <div class="sub" style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ep.stage_detail || ep.summary || '')}</div>
         </div>
       </div>`;

@@ -210,6 +210,26 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, story_engine.get_story_status())
             return
 
+        if path == "/api/stories/search":
+            q = (qs.get("q") or [""])[0]
+            limit = max(1, min(100, int((qs.get("limit") or ["10"])[0])))
+            kind = (qs.get("kind") or [""])[0]
+            preset = (qs.get("preset") or [""])[0]
+            include_error = (qs.get("include_error") or ["0"])[0] == "1"
+            threshold = float((qs.get("threshold") or ["0.45"])[0])
+            self._json(200, story_engine.search_episodes(
+                q, limit=limit, kind=kind, preset=preset, include_error=include_error, threshold=threshold,
+            ))
+            return
+
+        if path == "/api/stories/topics":
+            limit = max(1, min(500, int((qs.get("limit") or ["200"])[0])))
+            kind = (qs.get("kind") or [""])[0]
+            preset = (qs.get("preset") or [""])[0]
+            include_error = (qs.get("include_error") or ["0"])[0] == "1"
+            self._json(200, story_engine.list_topics(limit=limit, kind=kind, preset=preset, include_error=include_error))
+            return
+
         if path == "/api/stories":
             limit = max(1, min(200, int((qs.get("limit") or ["50"])[0])))
             self._json(200, {
@@ -753,10 +773,19 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
             return
 
+        if path == "/api/stories/check_duplicate":
+            try:
+                self._json(200, story_engine.check_topic_duplicate(body))
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
         if path == "/api/stories/submit_script":
             try:
                 ep = story_engine.submit_direct_script(body)
                 self._json(200, ep)
+            except story_engine.DuplicateTopicError as e:
+                self._json(409, {"error": str(e), **e.check})
             except Exception as e:
                 self._json(400, {"error": str(e)})
             return

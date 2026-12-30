@@ -217,6 +217,37 @@ def run_smoke(base: str) -> int:
         return f"html={len(raw)}B worker=True llm={st.get('effective_llm_model')} eps={len(ls['episodes'])} ({ms2:.0f}ms)"
     check("GET /stories + /api/stories", t_stories)
 
+    # 15. Story BM25 Search, Topics Catalog & Duplicate Detection
+    def t_story_search():
+        import urllib.parse
+        code, _, raw, ms = http_req(base, "GET", "/api/stories/topics?limit=50")
+        assert code == 200, f"topics HTTP {code}"
+        tp = json.loads(raw)
+        assert tp.get("ok") is True and isinstance(tp.get("topics"), list)
+        q = urllib.parse.quote("博尔赫斯 地图 遗忘")
+        code2, _, raw2, ms2 = http_req(base, "GET", f"/api/stories/search?q={q}&limit=5")
+        assert code2 == 200, f"search HTTP {code2}"
+        sr = json.loads(raw2)
+        assert sr.get("ok") is True and sr.get("count", 0) >= 1, f"expected Borges match, got {sr}"
+        top = sr["matches"][0]
+        assert top["bm25_score"] > 0 and top["similarity"] >= 0.45, f"weak match: {top}"
+        code3, _, raw3, _ = http_req(base, "POST", "/api/stories/check_duplicate", body={
+            "title": "博尔赫斯与1:1帝国地图",
+            "theme": "博尔赫斯 富内斯 神经网络压缩 遗忘",
+        })
+        assert code3 == 200, f"check_dup HTTP {code3}"
+        cd = json.loads(raw3)
+        assert cd.get("duplicate") is True, f"expected duplicate=True: {cd}"
+        code4, _, raw4, _ = http_req(base, "POST", "/api/stories/check_duplicate", body={
+            "title": "量子隧穿与恒星核聚变",
+            "theme": "太阳核心质子如何靠量子力学穿越库仑势垒",
+        })
+        assert code4 == 200
+        cd2 = json.loads(raw4)
+        assert cd2.get("duplicate") is False, f"unexpected false positive: {cd2}"
+        return f"topics={tp['count']} top_sim={top['similarity']} dup=True fresh=False ({ms2:.1f}ms)"
+    check("Story BM25 search + dedup API", t_story_search)
+
     print(f"\nSUMMARY: {passed} passed, {failed} failed (target={base})")
     return 0 if failed == 0 else 1
 

@@ -7,10 +7,11 @@ Generates coherent multi-panel visual mini-episodes (4-6 panels):
 3. Sends EVERY panel into Box #5 .18 0.75B SR via ``sr_worker.enqueue_priority_sr`` (VIP lane,
    never evicted or raw-passthrough'd) and stores WebP panels persistently under ``stories/``.
 """
-from collections import deque
+from collections import Counter, deque
 import base64
 import io
 import json
+import math
 import os
 import random
 import re
@@ -459,6 +460,21 @@ def submit_direct_script(body: dict) -> dict:
     if len(choices) < 2:
         choices = ["顺着这个想法再往深处聊一点", "换个场景继续今晚的沙龙"]
 
+    dup_check = check_topic_duplicate({
+        "title": title,
+        "theme": str(body.get("theme") or ""),
+        "summary": summary,
+        "takeaway": takeaway,
+        "threshold": float(body.get("duplicate_threshold", 0.45)),
+        "limit": 3,
+    })
+    if bool(body.get("reject_duplicate", False)) and dup_check.get("duplicate"):
+        top = (dup_check.get("matches") or [{}])[0]
+        raise DuplicateTopicError(
+            f"选题疑似与既有剧集《{top.get('title', '')}》重复 (similarity={dup_check.get('max_similarity')})",
+            dup_check,
+        )
+
     ep_id = f"ep_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     now = time.time()
     ep = {
@@ -499,7 +515,316 @@ def submit_direct_script(body: dict) -> dict:
         _story_cond.notify()
 
     _prune_old_episodes()
-    return _episode_summary_view(ep)
+    out = _episode_summary_view(ep)
+    out["duplicate_check"] = {
+        "duplicate": bool(dup_check.get("duplicate")),
+        "max_similarity": dup_check.get("max_similarity", 0.0),
+        "top_matches": [
+            {"id": m["id"], "title": m["title"], "similarity": m["similarity"], "matched_terms": m.get("matched_terms", [])}
+            for m in (dup_check.get("matches") or [])[:3]
+        ],
+    }
+    return out
+
+
+# --------------------------------------------------------- BM25 + CJK Bigram Search & Dedup
+_CJK_UNIGRAM_STOP = set(
+    "的一是在不了有和人这中为上个我以要他她它时来用们到地于出就分对成会可也"
+    "能下过说而方后多定所民得之进着等自起把性好应开还因由其些然前又么但第向"
+    "此只没很最已并提只知将别先回任据给即保治每至示且究越织非连深难近半办响"
+    "约般何除太准极选存亲按易置始却育适属满照细该吗呢吧啊嘛呀从向与及或"
+)
+_EN_STOP = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "over", "your",
+    "about", "have", "what", "when", "where", "which", "they", "them", "been",
+    "were", "will", "would", "could", "should", "onto", "upon", "than",
+    "then", "there", "here", "just", "very", "more", "most", "some", "such",
+    "lyra", "photo", "candid", "35mm", "vertical", "shot",
+}
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_ASCII_WORD_RE = re.compile(r"[a-z0-9_]{2,}")
+
+
+class DuplicateTopicError(ValueError):
+    def __init__(self, message: str, check: dict):
+        super().__init__(message)
+        self.check = check
+
+
+def _tokenize_mixed(text: str) -> tuple[list[str], set[str]]:
+    """Tokenize mixed Chinese + English text into BM25 terms and high-signal distinctive terms.
+
+    - CJK contiguous runs -> all 2-grams (high precision) + filtered 1-grams (recall).
+    - ASCII/alphanumeric -> lowercased words len >= 2 minus stopwords.
+    Returns (all_tokens_for_bm25, distinctive_terms_set).
+    """
+    s = (text or "").strip().lower()
+    if not s:
+        return [], set()
+    tokens: list[str] = []
+    distinctive: set[str] = set()
+
+    for m in _ASCII_WORD_RE.finditer(s):
+        w = m.group(0)
+        if w in _EN_STOP or w.isdigit():
+            continue
+        tokens.append(w)
+        distinctive.add(w)
+
+    for m in _CJK_RUN_RE.finditer(s):
+        run = m.group(0)
+        n = len(run)
+        if n == 1:
+            if run not in _CJK_UNIGRAM_STOP:
+                tokens.append(run)
+                distinctive.add(run)
+            continue
+        for i in range(n - 1):
+            bg = run[i : i + 2]
+            tokens.append(bg)
+            distinctive.add(bg)
+        for ch in run:
+            if ch not in _CJK_UNIGRAM_STOP:
+                tokens.append(ch)
+    return tokens, distinctive
+
+
+def _episode_field_tokens(ep: dict) -> tuple[Counter, set[str], str, int]:
+    """Field-weighted term frequency counter for Okapi BM25F-lite."""
+    title = str(ep.get("title") or "")
+    theme = str(ep.get("theme") or "")
+    takeaway = str(ep.get("takeaway") or "")
+    summary = str(ep.get("summary") or "")
+    dialogues = " ".join(str(p.get("dialogue") or "") for p in (ep.get("panels") or []))
+    anchor = str(ep.get("visual_anchor") or "")
+
+    tf: Counter = Counter()
+    all_dist: set[str] = set()
+    # Weighted fields: title (4x), theme (3x), takeaway (3x), summary (2x), dialogue (1x), anchor (1x)
+    for field_text, weight in (
+        (title, 4),
+        (theme, 3),
+        (takeaway, 3),
+        (summary, 2),
+        (dialogues, 1),
+        (anchor, 1),
+    ):
+        toks, dist = _tokenize_mixed(field_text)
+        if toks:
+            for t in toks:
+                tf[t] += weight
+        if dist:
+            all_dist.update(dist)
+
+    core_text = f"{title} {theme} {takeaway} {summary}".lower()
+    doc_len = sum(tf.values())
+    return tf, all_dist, core_text, doc_len
+
+
+def search_episodes(
+    query: str,
+    limit: int = 10,
+    kind: str = "",
+    preset: str = "",
+    include_error: bool = False,
+    threshold: float = 0.45,
+    exclude_id: str = "",
+) -> dict:
+    """Pure-stdlib hybrid Okapi BM25 + CJK bigram overlap search across all Story Theater episodes."""
+    q = (query or "").strip()
+    limit = max(1, min(100, int(limit)))
+    kind_f = (kind or "").strip().lower()
+    preset_f = (preset or "").strip()
+
+    with _story_lock:
+        corpus = [json.loads(json.dumps(ep)) for ep in _episodes]
+
+    filtered: list[dict] = []
+    for ep in corpus:
+        if exclude_id and ep.get("id") == exclude_id:
+            continue
+        if not include_error and ep.get("status") == "error":
+            continue
+        if kind_f and str(ep.get("kind") or "").lower() != kind_f:
+            continue
+        if preset_f and str(ep.get("preset") or "") != preset_f:
+            continue
+        filtered.append(ep)
+
+    if not q:
+        ordered = sorted(filtered, key=lambda x: float(x.get("created_at") or 0), reverse=True)[:limit]
+        matches = []
+        for ep in ordered:
+            v = _episode_summary_view(ep)
+            v.update({"bm25_score": 0.0, "similarity": 0.0, "query_coverage": 0.0, "is_likely_duplicate": False, "matched_terms": []})
+            matches.append(v)
+        return {"ok": True, "query": "", "total_corpus": len(filtered), "count": len(matches), "matches": matches}
+
+    q_tokens, q_dist = _tokenize_mixed(q)
+    if not q_tokens:
+        return {"ok": True, "query": q, "total_corpus": len(filtered), "count": 0, "matches": []}
+
+    q_tf = Counter(q_tokens)
+    q_phrases = [p.strip().lower() for p in re.split(r"[\s,，、。；;：:/|]+", q) if len(p.strip()) >= 2]
+
+    docs = []
+    df: Counter = Counter()
+    total_len = 0
+    for ep in filtered:
+        tf, dist, core_text, dlen = _episode_field_tokens(ep)
+        docs.append((ep, tf, dist, core_text, dlen))
+        total_len += dlen
+        for term in tf.keys():
+            df[term] += 1
+
+    n_docs = len(docs)
+    avgdl = (total_len / n_docs) if n_docs > 0 else 1.0
+    k1 = 1.5
+    b = 0.75
+
+    scored = []
+    for ep, tf, dist, core_text, dlen in docs:
+        bm25 = 0.0
+        matched_set = []
+        seen_m = set()
+        for term, qf in q_tf.items():
+            f_td = tf.get(term, 0)
+            if f_td <= 0:
+                continue
+            # Smoothed BM25+ IDF (always > 0 even when n_docs == 1)
+            idf = math.log(1.0 + (n_docs - df.get(term, 0) + 0.5) / (df.get(term, 0) + 0.5))
+            denom = f_td + k1 * (1.0 - b + b * (dlen / max(1.0, avgdl)))
+            tw = 1.35 if len(term) >= 2 else 0.45
+            bm25 += idf * ((f_td * (k1 + 1.0)) / denom) * tw * (1.0 + 0.25 * math.log1p(qf - 1))
+            if term not in seen_m and (len(term) >= 2 or len(q_dist) == 0):
+                seen_m.add(term)
+                matched_set.append(term)
+
+        dist_hits = (q_dist & dist) if q_dist else set()
+        coverage = (len(dist_hits) / len(q_dist)) if q_dist else 0.0
+        phrase_hits = [ph for ph in q_phrases if ph in core_text]
+        phrase_bonus = min(0.28, 0.14 * len(phrase_hits))
+
+        if bm25 <= 0.0 and not phrase_hits:
+            continue
+
+        bm25_norm = bm25 / (bm25 + 6.0)
+        similarity = min(1.0, round(0.55 * coverage + 0.45 * bm25_norm + phrase_bonus, 4))
+        preview_terms = list(dict.fromkeys(phrase_hits + matched_set))[:10]
+
+        v = _episode_summary_view(ep)
+        v.update({
+            "bm25_score": round(bm25, 3),
+            "similarity": similarity,
+            "query_coverage": round(coverage, 4),
+            "is_likely_duplicate": similarity >= threshold,
+            "matched_terms": preview_terms,
+        })
+        scored.append(v)
+
+    scored.sort(key=lambda x: (x["similarity"], x["bm25_score"], x["created_at"]), reverse=True)
+    top = scored[:limit]
+    return {
+        "ok": True,
+        "query": q,
+        "total_corpus": n_docs,
+        "count": len(top),
+        "matches": top,
+    }
+
+
+def list_topics(limit: int = 200, kind: str = "", preset: str = "", include_error: bool = False) -> dict:
+    """Compact topic catalog of all past episodes for instant human/agent deduplication."""
+    limit = max(1, min(500, int(limit)))
+    kind_f = (kind or "").strip().lower()
+    preset_f = (preset or "").strip()
+    with _story_lock:
+        rows = sorted(_episodes, key=lambda x: float(x.get("created_at") or 0), reverse=True)
+        out = []
+        for ep in rows:
+            if not include_error and ep.get("status") == "error":
+                continue
+            if kind_f and str(ep.get("kind") or "").lower() != kind_f:
+                continue
+            if preset_f and str(ep.get("preset") or "") != preset_f:
+                continue
+            out.append({
+                "id": ep["id"],
+                "title": ep.get("title") or "",
+                "preset": ep.get("preset") or "",
+                "kind": ep.get("kind") or "story",
+                "author": ep.get("author") or ep.get("llm_model") or "",
+                "theme": ep.get("theme") or "",
+                "summary": ep.get("summary") or "",
+                "takeaway": ep.get("takeaway") or "",
+                "starred": bool(ep.get("starred", False)),
+                "status": ep.get("status") or "",
+                "created_at": ep.get("created_at") or 0,
+            })
+            if len(out) >= limit:
+                break
+    return {"ok": True, "count": len(out), "topics": out}
+
+
+def check_topic_duplicate(body: dict) -> dict:
+    """Pre-flight duplicate detector for a candidate topic/script pitch."""
+    parts = [
+        str(body.get("query") or "").strip(),
+        str(body.get("title") or "").strip(),
+        str(body.get("theme") or "").strip(),
+        str(body.get("summary") or "").strip(),
+        str(body.get("takeaway") or "").strip(),
+    ]
+    combined = " ".join(p for p in parts if p).strip()
+    threshold = max(0.15, min(0.95, float(body.get("threshold", 0.45))))
+    limit = max(1, min(20, int(body.get("limit", 5))))
+    exclude_id = str(body.get("exclude_id") or "").strip()
+    if not combined:
+        return {"ok": True, "duplicate": False, "threshold": threshold, "max_similarity": 0.0, "matches": []}
+    res = search_episodes(combined, limit=limit, include_error=False, threshold=threshold, exclude_id=exclude_id)
+    matches = res["matches"]
+    max_sim = max((m["similarity"] for m in matches), default=0.0)
+    return {
+        "ok": True,
+        "duplicate": max_sim >= threshold,
+        "threshold": threshold,
+        "max_similarity": round(max_sim, 4),
+        "total_corpus": res["total_corpus"],
+        "matches": matches,
+    }
+
+
+def _build_antirepeat_context(theme: str, parent_id: str = "", max_items: int = 28) -> str:
+    """Build a compact anti-repetition history block for the LLM Story Director."""
+    recent = list_topics(limit=max_items)["topics"]
+    if parent_id:
+        recent = [t for t in recent if t["id"] != parent_id]
+    if not recent:
+        return ""
+    lines = []
+    seen = set()
+    if theme and not parent_id:
+        near = search_episodes(theme, limit=5, exclude_id=parent_id).get("matches") or []
+        for m in near:
+            if m["id"] in seen:
+                continue
+            seen.add(m["id"])
+            brief = (m.get("takeaway") or m.get("summary") or m.get("theme") or "")[:60]
+            lines.append(f"- 《{m['title']}》：{brief}")
+    for t in recent:
+        if t["id"] in seen:
+            continue
+        seen.add(t["id"])
+        brief = (t.get("takeaway") or t.get("summary") or t.get("theme") or "")[:55]
+        lines.append(f"- 《{t['title']}》：{brief}")
+        if len(lines) >= max_items:
+            break
+    if not lines:
+        return ""
+    return (
+        "ALREADY COVERED EPISODES (STRICTLY DO NOT REPEAT these thinkers, books, paradoxes, titles, or core ideas — "
+        "pick a completely fresh angle/subject):\n" + "\n".join(lines)
+    )
 
 
 def _resolve_llm_config() -> tuple[str, str, str, float]:
@@ -731,6 +1056,9 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
         )
     if choice_taken:
         user_lines.append(f"User selected continuation branch: {choice_taken}")
+    anti_repeat = _build_antirepeat_context(ep.get("theme") or "", parent_id=ep.get("parent_id") or "")
+    if anti_repeat:
+        user_lines.append(anti_repeat)
 
     url = base_url + "/chat/completions"
     t0 = time.time()
