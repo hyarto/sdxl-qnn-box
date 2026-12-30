@@ -169,13 +169,24 @@ def init_story_store():
             except Exception as e:
                 print(f"[story] failed loading stories.json: {e}", flush=True)
                 _episodes = []
-        # Any episode left mid-flight before a server restart becomes interrupted
+        # Resume queued or mid-flight episodes cleanly across restarts in chronological order
+        resume_eps = []
         changed = False
         for ep in _episodes:
             if ep.get("status") in ("queued", "scripting", "encoding", "rendering", "sr"):
-                ep["status"] = "error"
-                ep["error"] = ep.get("error") or "interrupted by service restart"
-                changed = True
+                if ep.get("status") != "queued":
+                    ep["status"] = "queued"
+                    ep["error"] = ""
+                    ep["stage_detail"] = "服务重启自动续排中…"
+                    changed = True
+                resume_eps.append(ep)
+        resume_eps.sort(key=lambda x: float(x.get("created_at") or 0))
+        _story_queue.clear()
+        for ep in resume_eps:
+            _story_queue.append(ep["id"])
+        story_runtime["queue_len"] = len(_story_queue)
+        if resume_eps:
+            print(f"[story] resumed {len(resume_eps)} queued/in-flight episode(s) on startup", flush=True)
         if changed:
             _save_stories_unlocked()
 
@@ -245,7 +256,86 @@ def _episode_summary_view(ep: dict) -> dict:
 def list_episodes(limit: int = 50) -> list[dict]:
     with _story_lock:
         rows = sorted(_episodes, key=lambda x: float(x.get("created_at") or 0), reverse=True)
-        return [_episode_summary_view(ep) for ep in rows[: max(1, min(200, int(limit)))]]
+        return [_episode_summary_view(ep) for ep in rows[: max(1, min(500, int(limit)))]]
+
+
+def import_disk_episodes() -> dict:
+    """Import any restored ep_*/episode.json folders on disk that are not yet in _episodes."""
+    cfg = state.load_config()
+    repo_id = ((cfg.get("story") or {}).get("hf_repo_id") or "kelinslovk/lyra-salon-archive").strip()
+    imported_ids: list[str] = []
+    skipped = 0
+    if not os.path.isdir(state.STORIES_DIR):
+        return {"ok": True, "imported": 0, "skipped": 0, "total": len(_episodes)}
+
+    with _story_lock:
+        existing_ids = {e.get("id") for e in _episodes}
+
+    candidates = []
+    for name in sorted(os.listdir(state.STORIES_DIR)):
+        if not name.startswith("ep_") or name in existing_ids:
+            continue
+        ep_dir = os.path.join(state.STORIES_DIR, name)
+        meta_path = os.path.join(ep_dir, "episode.json")
+        if not os.path.isfile(meta_path):
+            continue
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                ep = json.load(f)
+            if not isinstance(ep, dict) or ep.get("id") != name:
+                skipped += 1
+                continue
+            panels = ep.get("panels") or []
+            ready_img = 0
+            for idx, p in enumerate(panels, start=1):
+                wfn = f"panel_{idx:02d}.webp"
+                if os.path.isfile(os.path.join(ep_dir, wfn)):
+                    p["image_url"] = f"/media/stories/{name}/{wfn}"
+                    p["image_file"] = wfn
+                    p["status"] = "ready"
+                    ready_img += 1
+                afn = f"panel_{idx:02d}.mp3"
+                if os.path.isfile(os.path.join(ep_dir, afn)):
+                    p["audio_url"] = f"/media/stories/{name}/{afn}"
+                    p["audio_file"] = afn
+                    p["audio_status"] = "ready"
+            if ready_img == 0:
+                skipped += 1
+                continue
+            created_at = float(ep.get("created_at") or os.path.getmtime(meta_path))
+            ym = time.strftime("%Y-%m", time.gmtime(created_at))
+            ep["status"] = "ready"
+            ep["error"] = ""
+            ep["panel_count"] = len(panels)
+            if not (ep.get("stage_detail") or "").startswith("成片完成"):
+                ep["stage_detail"] = f"已从云端归档恢复（{ready_img} 镜）"
+            ep["hf_archived"] = True
+            ep["hf_repo"] = ep.get("hf_repo") or repo_id
+            ep["hf_path"] = ep.get("hf_path") or f"stories/{ym}/{name}.tar"
+            candidates.append(ep)
+        except Exception as e:
+            print(f"[story] import_disk skip {name}: {e}", flush=True)
+            skipped += 1
+
+    if candidates:
+        with _story_lock:
+            existing_ids = {e.get("id") for e in _episodes}
+            for ep in candidates:
+                if ep["id"] not in existing_ids:
+                    _episodes.append(ep)
+                    existing_ids.add(ep["id"])
+                    imported_ids.append(ep["id"])
+            _episodes.sort(key=lambda x: float(x.get("created_at") or 0))
+            _save_stories_unlocked()
+        for eid in imported_ids:
+            try:
+                build_episode_bundle(eid)
+            except Exception as be:
+                print(f"[story] import_disk bundle err {eid}: {be}", flush=True)
+
+    with _story_lock:
+        total = len(_episodes)
+    return {"ok": True, "imported": len(imported_ids), "skipped": skipped, "total": total}
 
 
 def get_episode(ep_id: str) -> dict | None:

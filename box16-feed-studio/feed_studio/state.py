@@ -100,7 +100,7 @@ DEFAULT_CONFIG = {
         "default_panels": 4,
         "sr_priority": True,
         "webp_quality": 90,
-        "max_episodes": 120,
+        "max_episodes": 500,
         "tts_enabled": True,
         "tts_url": "http://192.168.124.15:18090",
         "tts_voice": "lyra",

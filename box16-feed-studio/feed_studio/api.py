@@ -251,7 +251,7 @@ class FeedHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/stories":
-            limit = max(1, min(200, int((qs.get("limit") or ["50"])[0])))
+            limit = max(1, min(500, int((qs.get("limit") or ["50"])[0])))
             self._json(200, {
                 "episodes": story_engine.list_episodes(limit=limit),
                 "status": story_engine.get_story_status(),
@@ -899,6 +899,13 @@ class FeedHandler(BaseHTTPRequestHandler):
         if path == "/api/stories/archive_all":
             try:
                 self._json(200, story_engine.archive_all_ready_episodes())
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+
+        if path == "/api/stories/import_disk":
+            try:
+                self._json(200, story_engine.import_disk_episodes())
             except Exception as e:
                 self._json(500, {"error": str(e)})
             return
