@@ -26,16 +26,19 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 PRODUCT_DIR = os.path.join(BASE_DIR, "product")
 PNG_DIR = os.path.join(BASE_DIR, "png_staging")
 SHARDS_TMP_DIR = os.path.join(BASE_DIR, "shards_tmp")
+STORIES_DIR = os.path.join(BASE_DIR, "stories")
 IMG2WEBP_BIN = os.path.join(BASE_DIR, "bin", "img2webp")
 IMG2JPG_BIN = os.path.join(BASE_DIR, "bin", "img2jpg")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 CONSOLE_HTML_PATH = os.path.join(BASE_DIR, "feed_console.html")
+STORY_HTML_PATH = os.path.join(BASE_DIR, "story_theater.html")
 APK_PATH = os.path.join(BASE_DIR, "animit-remote.apk")
 
 TASKS_PATH = os.path.join(DATA_DIR, "tasks.json")
 ITEMS_PATH = os.path.join(DATA_DIR, "items.json")
 DB_PATH = os.path.join(DATA_DIR, "feed.sqlite3")
 SHARDS_PATH = os.path.join(DATA_DIR, "shards.json")
+STORIES_PATH = os.path.join(DATA_DIR, "stories.json")
 
 FEED_MODELS = (
     "qwen_image_2_1_turbo_5step_512x896",
@@ -82,6 +85,22 @@ DEFAULT_CONFIG = {
         "enabled": False,
         "explore_ratio": 0.20,
         "strength": 1.5,
+    },
+    "sr": {
+        "enabled": True,
+        "endpoint": "http://192.168.124.18:18085/upscale?format=png",
+        "max_queue": 8,
+        "timeout_s": 60.0,
+    },
+    "story": {
+        "llm_base_url": "",
+        "llm_api_key": "",
+        "llm_model": "",
+        "min_llm_interval_s": 16.0,
+        "default_panels": 4,
+        "sr_priority": True,
+        "webp_quality": 88,
+        "max_episodes": 120,
     },
 }
 
@@ -215,9 +234,30 @@ runtime_state = {
     "last_gen_ts": None,
     "last_prompt": None,
     "last_item_id": None,
-    "gen_times": deque(maxlen=120),
+    "gen_times": deque(maxlen=300),
     "session_generated": 0,
     "archiving": False,
+}
+
+sr_times = deque(maxlen=300)
+
+sr_state = {
+    "enabled": True,
+    "queue_len": 0,
+    "priority_queue_len": 0,
+    "max_queue": 8,
+    "enqueued": 0,
+    "completed": 0,
+    "priority_completed": 0,
+    "dropped_random": 0,
+    "bypassed_raw": 0,
+    "errors": 0,
+    "last_sr_ms": 0.0,
+    "last_npu_ms": "",
+    "last_out_size": "",
+    "last_temp_c": "",
+    "last_ok_ts": 0.0,
+    "last_error": None,
 }
 
 gpu22_state = {
@@ -250,7 +290,7 @@ critic_state = {
 
 
 def ensure_dirs():
-    for d in (DATA_DIR, PRODUCT_DIR, PNG_DIR, SHARDS_TMP_DIR):
+    for d in (DATA_DIR, PRODUCT_DIR, PNG_DIR, SHARDS_TMP_DIR, STORIES_DIR):
         os.makedirs(d, exist_ok=True)
 
 
@@ -310,6 +350,10 @@ def get_public_config() -> dict:
     pub["openai"]["api_key"] = mask_secret(cfg["openai"].get("api_key", ""))
     pub["hf"]["has_token"] = bool(cfg["hf"].get("token"))
     pub["hf"]["token"] = mask_secret(cfg["hf"].get("token", ""))
+    sc = pub.setdefault("story", {})
+    raw_story = cfg.get("story") or {}
+    sc["has_llm_api_key"] = bool(raw_story.get("llm_api_key"))
+    sc["llm_api_key"] = mask_secret(raw_story.get("llm_api_key", ""))
     return pub
 
 

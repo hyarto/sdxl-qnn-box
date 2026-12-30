@@ -26,7 +26,7 @@ function Push-SshFile([string]$RemoteHost, [string]$LocalPath, [string]$RemotePa
 if ($Target -eq "feed") {
     Write-Host "=== Deploying box16-feed-studio -> root@192.168.124.16:/data/sdxl_feed/ ==="
     $dir = Join-Path $RepoRoot "box16-feed-studio"
-    foreach ($rel in @("feed_server.py", "feed_db.py", "hf_uploader.py", "feed_console.html")) {
+    foreach ($rel in @("feed_server.py", "feed_db.py", "hf_uploader.py", "feed_console.html", "story_theater.html")) {
         Push-SshFile "root@192.168.124.16" (Join-Path $dir $rel) "/data/sdxl_feed/$rel"
     }
     Get-ChildItem (Join-Path $dir "feed_studio\*.py") | ForEach-Object {

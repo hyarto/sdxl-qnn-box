@@ -8,7 +8,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 import hf_uploader
-from . import archiver, prompt_agent, state, workers
+from . import archiver, prompt_agent, state, story_engine, workers
 
 
 def get_summary_stats() -> dict:
@@ -121,6 +121,7 @@ def get_summary_stats() -> dict:
             **snap_rt["critic_runtime"],
         },
         "gpu22": dict(state.gpu22_state),
+        "sr": {**state.sr_state, "sr_per_min": round(len([t for t in state.sr_times if now - t <= 300.0]) / 5.0, 2)},
         "hf_configured": bool(cfg["hf"].get("token") and cfg["hf"].get("repo_id")),
         "openai_configured": bool(cfg["openai"].get("base_url") and cfg["openai"].get("api_key")),
         "active_task": active_task,
@@ -195,6 +196,35 @@ class FeedHandler(BaseHTTPRequestHandler):
                     self._send(200, "text/html; charset=utf-8", f.read())
             except Exception as e:
                 self._send(500, "text/plain", str(e).encode("utf-8"))
+            return
+
+        if path in ("/stories", "/theater"):
+            try:
+                with open(state.STORY_HTML_PATH, "rb") as f:
+                    self._send(200, "text/html; charset=utf-8", f.read())
+            except Exception as e:
+                self._send(500, "text/plain", str(e).encode("utf-8"))
+            return
+
+        if path == "/api/stories/status":
+            self._json(200, story_engine.get_story_status())
+            return
+
+        if path == "/api/stories":
+            limit = max(1, min(200, int((qs.get("limit") or ["50"])[0])))
+            self._json(200, {
+                "episodes": story_engine.list_episodes(limit=limit),
+                "status": story_engine.get_story_status(),
+            })
+            return
+
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
+            ep_id = path.split("/")[3]
+            ep = story_engine.get_episode(ep_id)
+            if not ep:
+                self._json(404, {"error": "Episode not found"})
+                return
+            self._json(200, ep)
             return
 
         if path == "/api/ping":
@@ -310,14 +340,19 @@ class FeedHandler(BaseHTTPRequestHandler):
             if not os.path.isfile(state.APK_PATH):
                 self._json(404, {"error": "APK not found on server"})
                 return
+            sz = os.path.getsize(state.APK_PATH)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(sz))
+            self.send_header("Content-Disposition", 'attachment; filename="animit-remote.apk"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
             with open(state.APK_PATH, "rb") as f:
-                apk_bytes = f.read()
-            self._send(
-                200,
-                "application/vnd.android.package-archive",
-                apk_bytes,
-                extra={"Content-Disposition": 'attachment; filename="animit-remote.apk"'},
-            )
+                while True:
+                    chunk = f.read(262144)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
             return
 
         if path.startswith("/media/webp/"):
@@ -326,6 +361,17 @@ class FeedHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/media/png/"):
             self._serve_file(state.PNG_DIR, path[len("/media/png/"):], "image/png")
+            return
+
+        if path.startswith("/media/stories/"):
+            rel = path[len("/media/stories/"):].strip("/")
+            parts = rel.split("/")
+            if len(parts) == 2 and re.match(r"^[a-zA-Z0-9_-]+$", parts[0]):
+                ep_dir = os.path.join(state.STORIES_DIR, parts[0])
+                ctype = "image/webp" if parts[1].lower().endswith(".webp") else "image/png"
+                self._serve_file(ep_dir, parts[1], ctype)
+                return
+            self._json(404, {"error": "Story media not found"})
             return
 
         if path == "/api/internal/pending_pngs":
@@ -366,6 +412,13 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, {"count": len(rows), "items": rows})
             return
 
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
+            ep_id = path.split("/")[3]
+            if not story_engine.delete_episode(ep_id):
+                self._json(404, {"error": "Episode not found"})
+                return
+            self._json(200, {"ok": True, "deleted_id": ep_id})
+            return
         self._json(404, {"error": f"Not found: {path}"})
 
     def do_PUT(self):
@@ -446,6 +499,26 @@ class FeedHandler(BaseHTTPRequestHandler):
                     cur["preference"]["explore_ratio"] = max(0.0, min(1.0, float(pf["explore_ratio"])))
                 if "strength" in pf:
                     cur["preference"]["strength"] = max(0.1, min(10.0, float(pf["strength"])))
+            if isinstance(body.get("story"), dict):
+                st_cfg = body["story"]
+                cur.setdefault("story", dict(state.DEFAULT_CONFIG["story"]))
+                for k in ("llm_base_url", "llm_model"):
+                    if k in st_cfg:
+                        cur["story"][k] = str(st_cfg[k]).strip()
+                if st_cfg.get("clear_llm_api_key"):
+                    cur["story"]["llm_api_key"] = ""
+                elif "llm_api_key" in st_cfg and str(st_cfg["llm_api_key"]).strip() and not state.is_masked(st_cfg["llm_api_key"]):
+                    cur["story"]["llm_api_key"] = str(st_cfg["llm_api_key"]).strip()
+                if "min_llm_interval_s" in st_cfg:
+                    cur["story"]["min_llm_interval_s"] = max(0.0, min(120.0, float(st_cfg["min_llm_interval_s"])))
+                if "default_panels" in st_cfg:
+                    cur["story"]["default_panels"] = max(3, min(8, int(st_cfg["default_panels"])))
+                if "sr_priority" in st_cfg:
+                    cur["story"]["sr_priority"] = bool(st_cfg["sr_priority"])
+                if "webp_quality" in st_cfg:
+                    cur["story"]["webp_quality"] = max(50, min(98, int(st_cfg["webp_quality"])))
+                if "max_episodes" in st_cfg:
+                    cur["story"]["max_episodes"] = max(10, min(500, int(st_cfg["max_episodes"])))
             state.save_config(cur)
             remote_url = (cur["hf"].get("remote_archiver_url") or "").strip().rstrip("/")
             if remote_url and isinstance(body.get("hf"), dict):
@@ -481,6 +554,13 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(200, state.task_public(t))
             return
 
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
+            ep_id = path.split("/")[3]
+            if not story_engine.delete_episode(ep_id):
+                self._json(404, {"error": "Episode not found"})
+                return
+            self._json(200, {"ok": True, "deleted_id": ep_id})
+            return
         self._json(404, {"error": f"Not found: {path}"})
 
     def do_POST(self):
@@ -679,6 +759,23 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(200, state.task_public(t))
             return
 
+        if path == "/api/stories/create":
+            try:
+                ep = story_engine.create_episode_request(body)
+                self._json(200, ep)
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/star$", path):
+            ep_id = path.split("/")[3]
+            ep = story_engine.set_episode_starred(ep_id, bool(body.get("starred", True)))
+            if not ep:
+                self._json(404, {"error": "Episode not found"})
+                return
+            self._json(200, ep)
+            return
+
         if re.match(r"^/api/items/[^/]+/mark$", path):
             item_id = path.split("/")[3]
             marked = bool(body.get("marked", True))
@@ -689,6 +786,13 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, state.item_public(rec))
             return
 
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
+            ep_id = path.split("/")[3]
+            if not story_engine.delete_episode(ep_id):
+                self._json(404, {"error": "Episode not found"})
+                return
+            self._json(200, {"ok": True, "deleted_id": ep_id})
+            return
         self._json(404, {"error": f"Not found: {path}"})
 
     def do_DELETE(self):
@@ -715,5 +819,12 @@ class FeedHandler(BaseHTTPRequestHandler):
                     max(state.tasks_mem, key=lambda x: int(x["id"]))["active"] = True
                 state.save_tasks_unlocked()
             self._json(200, {"ok": True, "deleted_id": tid})
+            return
+        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
+            ep_id = path.split("/")[3]
+            if not story_engine.delete_episode(ep_id):
+                self._json(404, {"error": "Episode not found"})
+                return
+            self._json(200, {"ok": True, "deleted_id": ep_id})
             return
         self._json(404, {"error": f"Not found: {path}"})

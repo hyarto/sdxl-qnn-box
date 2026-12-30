@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Lyra 情景小剧场 · Story Theater (Beta)</title>
+<style>
+  :root {
+    --bg:#090e1c; --panel:#111827; --panel2:#162033; --border:#243249;
+    --text:#e5edf8; --muted:#8da0bd; --accent:#ff6fa5; --accent2:#8f7bff;
+    --blue:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --r:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);line-height:1.45}
+  header{position:sticky;top:0;z-index:20;background:rgba(9,14,28,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);padding:11px 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+  .brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .brand h1{margin:0;font-size:17px;background:linear-gradient(90deg,var(--accent),var(--accent2),var(--blue));-webkit-background-clip:text;color:transparent}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border);background:var(--panel2);color:var(--muted)}
+  .pill.ok{color:#86efac;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.12)}
+  .pill.warn{color:#fcd34d;border-color:rgba(245,158,11,.35);background:rgba(245,158,11,.12)}
+  .pill.vip{color:#f9a8d4;border-color:rgba(255,111,165,.4);background:rgba(236,72,153,.14)}
+  a.btn,button{font:inherit;font-size:13px;font-weight:550;cursor:pointer;padding:7px 12px;border-radius:9px;border:1px solid var(--border);background:var(--panel2);color:var(--text);text-decoration:none;transition:.15s}
+  a.btn:hover,button:hover:not(:disabled){border-color:var(--blue);background:#1c2942}
+  button.primary{background:linear-gradient(90deg,#ec4899,#8b5cf6);border-color:transparent;color:#fff}
+  button.primary:hover:not(:disabled){filter:brightness(1.08)}
+  button.danger{background:rgba(239,68,68,.14);border-color:rgba(239,68,68,.4);color:#fca5a5}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  main{max-width:1420px;margin:0 auto;padding:16px 18px 40px;display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);padding:14px 16px}
+  .sub{font-size:12px;color:var(--muted)}
+  .banner{display:none;padding:9px 14px;border-radius:9px;font-size:13px;border:1px solid rgba(56,189,248,.4);background:rgba(56,189,248,.12);color:#bae6fd}
+  .banner.show{display:block} .banner.err{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.12);color:#fecaca} .banner.ok{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.12);color:#bbf7d0}
+
+  .presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+  .preset-btn{padding:6px 12px;border-radius:999px;font-size:12.5px;border:1px solid var(--border);background:#0d1526;color:var(--muted);cursor:pointer}
+  .preset-btn.active{border-color:var(--accent);background:rgba(236,72,153,.18);color:#fce7f3}
+  .shoot-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input[type=text],input[type=password],input[type=number],select{background:#0d1526;color:var(--text);border:1px solid var(--border);border-radius:9px;padding:8px 11px;font:inherit;font-size:13px}
+  .llm-drawer{display:none;margin-top:12px;padding-top:12px;border-top:1px dashed var(--border)}
+  .llm-drawer.open{display:block}
+  .row-4{display:grid;grid-template-columns:1.4fr 1.2fr 1fr 0.7fr;gap:8px}
+  @media(max-width:900px){.row-4{grid-template-columns:1fr 1fr}}
+
+  .theater-grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:16px;align-items:start}
+  @media(max-width:960px){.theater-grid{grid-template-columns:1fr}}
+
+  .ep-list{display:flex;flex-direction:column;gap:8px;max-height:78vh;overflow-y:auto;padding-right:2px}
+  .ep-card{display:flex;gap:10px;padding:9px;border-radius:11px;border:1px solid var(--border);background:#0d1526;cursor:pointer;transition:.15s;align-items:center}
+  .ep-card:hover{border-color:var(--blue)}
+  .ep-card.active{border-color:var(--accent);background:rgba(236,72,153,.10)}
+  .ep-thumb{width:54px;height:86px;border-radius:7px;background:#162033;object-fit:cover;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--muted)}
+  .ep-meta{min-width:0;flex:1}
+  .ep-title{font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ep-sub{font-size:11.5px;color:var(--muted);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .badge{font-size:10.5px;padding:1px 6px;border-radius:5px;background:#162033;border:1px solid var(--border);color:var(--muted)}
+  .badge.ready{color:#86efac;border-color:rgba(34,197,94,.4);background:rgba(34,197,94,.12)}
+  .badge.busy{color:#fcd34d;border-color:rgba(245,158,11,.4);background:rgba(245,158,11,.12)}
+  .badge.err{color:#fca5a5;border-color:rgba(239,68,68,.4);background:rgba(239,68,68,.12)}
+
+  .stage-wrap{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .stage-head{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .vn-frame{position:relative;width:min(100%, 460px);aspect-ratio:9/16;max-height:76vh;background:#060a14;border-radius:16px;overflow:hidden;border:1px solid var(--border);box-shadow:0 18px 48px rgba(0,0,0,.55);user-select:none}
+  .vn-frame img{width:100%;height:100%;object-fit:cover;display:block}
+  .vn-placeholder{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;color:var(--muted)}
+  .vn-top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;gap:6px;pointer-events:none}
+  .vn-chip{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(9,14,28,.74);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.14);color:#e2e8f0}
+  .vn-nav{position:absolute;top:46%;transform:translateY(-50%);width:38px;height:52px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(9,14,28,.55);color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:3}
+  .vn-nav:hover{background:rgba(9,14,28,.85);border-color:var(--accent)}
+  .vn-nav.prev{left:8px} .vn-nav.next{right:8px}
+  .vn-subbox{position:absolute;left:10px;right:10px;bottom:10px;background:linear-gradient(180deg,rgba(9,14,28,.78),rgba(9,14,28,.93));backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:11px 13px;z-index:4}
+  .vn-speaker-row{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+  .vn-speaker{font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;background:linear-gradient(90deg,#ec4899,#8b5cf6);color:#fff}
+  .vn-mood{font-size:11px;color:#cbd5e1;padding:1px 7px;border-radius:6px;background:rgba(255,255,255,.08)}
+  .vn-dialogue{font-size:15px;color:#f8fafc;line-height:1.55;letter-spacing:.01em}
+
+  .dots{display:flex;gap:7px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .dot-btn{width:28px;height:28px;border-radius:8px;border:1px solid var(--border);background:#0d1526;color:var(--muted);font-size:12px;font-weight:650;cursor:pointer}
+  .dot-btn.active{border-color:var(--accent);background:rgba(236,72,153,.24);color:#fff}
+  .dot-btn.ready{color:#86efac}
+
+  .choices-box{width:min(100%, 540px);display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;border:1px solid rgba(139,92,246,.35);background:rgba(139,92,246,.08)}
+  .choice-btn{text-align:left;padding:10px 13px;border-radius:10px;border:1px solid rgba(255,111,165,.38);background:rgba(17,24,39,.9);color:#fce7f3;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .choice-btn:hover{border-color:var(--accent);background:rgba(236,72,153,.18)}
+
+  .prompt-detail{width:min(100%, 540px);font-size:11.5px;color:var(--muted);background:#0d1526;border:1px solid var(--border);border-radius:10px;padding:9px 11px;display:none}
+  .prompt-detail.open{display:block}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>🎬 Lyra 情景小剧场 (Experimental)</h1>
+    <span id="llmPill" class="pill">导演 LLM: -</span>
+    <span id="vipPill" class="pill vip">⚡ .18 0.75B VIP 优先超分</span>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/">← 返回 Feed 工坊</a>
+    <button onclick="toggleLlmDrawer()">⚙ 导演 LLM 设置</button>
+    <button onclick="refreshAll()">刷新</button>
+  </div>
+</header>
+
+<main>
+  <div id="banner" class="banner"></div>
+
+  <section class="card">
+    <div class="presets" id="presetBar"></div>
+    <div class="shoot-row">
+      <input id="storyTheme" type="text" style="flex:1;min-width:240px" placeholder="写一句你想演的情景（留空则按上方预设自动发挥），例如：下雨天和穿黑丝地雷系的 Lyra 在书店躲雨" onkeydown="if(event.key==='Enter'){shootEpisode();}" />
+      <select id="storyPanels" style="width:96px">
+        <option value="4" selected>4 镜/集</option>
+        <option value="5">5 镜/集</option>
+        <option value="6">6 镜/集</option>
+      </select>
+      <button class="primary" id="btnShoot" onclick="shootEpisode()">🎬 开拍一集</button>
+    </div>
+
+    <div id="llmDrawer" class="llm-drawer">
+      <div class="sub" style="margin-bottom:8px">留空则默认沿用 Feed 工坊的 LLM（当前 AMD 云，内置最小间隔防 4 req/min 限流）；如需改用 OpenRouter 免费模型，直接填下面三项即可独立覆盖：</div>
+      <div class="row-4">
+        <input id="stLlmUrl" type="text" placeholder="Base URL（如 https://openrouter.ai/api/v1）" />
+        <input id="stLlmKey" type="password" placeholder="API Key（留空继承主配置）" />
+        <input id="stLlmModel" type="text" placeholder="模型名（如 deepseek/deepseek-r1:free）" />
+        <input id="stLlmInt" type="number" step="1" min="0" max="120" placeholder="间隔秒(16)" />
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+        <label class="sub" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input id="stSrVip" type="checkbox" checked /> 强制 .18 0.75B VIP 优先超分（绝不跳过）
+        </label>
+        <button onclick="saveStoryConfig()" style="margin-left:auto">保存导演配置</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="theater-grid">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <strong style="font-size:14px">剧集书架</strong>
+        <span id="epCount" class="sub">0 集</span>
+      </div>
+      <div id="epList" class="ep-list"></div>
+    </div>
+
+    <div class="card">
+      <div id="stageEmpty" class="sub" style="padding:48px 16px;text-align:center">
+        挑一个预设或写一句情景，点上方「🎬 开拍一集」——导演 LLM 会写出连贯分镜与台词，.22 一次合批出图，.18 0.75B VIP 插队全员 2× 超分！
+      </div>
+      <div id="stageWrap" class="stage-wrap" style="display:none">
+        <div class="stage-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong id="epTitle" style="font-size:16px">-</strong>
+              <span id="epBadge" class="badge">-</span>
+            </div>
+            <div id="epSummary" class="sub" style="margin-top:3px">-</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="btnStar" onclick="toggleStar()">☆ 收藏</button>
+            <button onclick="togglePromptDetail()">查看分镜词</button>
+            <button class="danger" onclick="deleteCurrent()">删除</button>
+          </div>
+        </div>
+
+        <div class="vn-frame" id="vnFrame">
+          <div class="vn-top">
+            <span class="vn-chip" id="panelIdxChip">1 / 4</span>
+            <span class="vn-chip" id="panelResChip">-</span>
+          </div>
+          <button class="vn-nav prev" onclick="stepPanel(-1)" title="上一镜 (←)">‹</button>
+          <button class="vn-nav next" onclick="stepPanel(1)" title="下一镜 (→)">›</button>
+          <img id="vnImg" style="display:none" alt="story panel" />
+          <div id="vnPlaceholder" class="vn-placeholder">
+            <div style="font-size:28px">🎞️</div>
+            <div id="vnStageTxt">正在制作中…</div>
+          </div>
+          <div class="vn-subbox" id="vnSubbox" style="display:none">
+            <div class="vn-speaker-row">
+              <span class="vn-speaker" id="vnSpeaker">Lyra</span>
+              <span class="vn-mood" id="vnMood">warm</span>
+            </div>
+            <div class="vn-dialogue" id="vnDialogue"></div>
+          </div>
+        </div>
+
+        <div class="dots" id="panelDots"></div>
+
+        <div id="choicesBox" class="choices-box" style="display:none">
+          <div class="sub" style="color:#ddd6fe;font-weight:600">✨ 本话完 · 选一个分支直接续拍下一话（沿用本集人物穿搭与剧情）：</div>
+          <div id="choicesBtns" style="display:flex;flex-direction:column;gap:7px"></div>
+        </div>
+
+        <div id="promptDetail" class="prompt-detail"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+let presets = [];
+let selectedPreset = 'lyra_cozy';
+let episodes = [];
+let currentEp = null;
+let currentPanelIdx = 0;
+
+const MOOD_LABELS = { warm:'☀️ 温暖', playful:'✨ 调侃', tender:'🌙 温柔', dry:'😏 吐槽', firm:'⚡ 干脆' };
+
+function banner(msg, kind='') {
+  const b = document.getElementById('banner');
+  b.textContent = msg;
+  b.className = 'banner show' + (kind ? ' ' + kind : '');
+}
+function toggleLlmDrawer() {
+  document.getElementById('llmDrawer').classList.toggle('open');
+}
+function togglePromptDetail() {
+  document.getElementById('promptDetail').classList.toggle('open');
+}
+
+function renderPresets() {
+  const bar = document.getElementById('presetBar');
+  const all = [...presets, {id:'custom', label:'✍️ 自由剧本', theme:''}];
+  bar.innerHTML = all.map(p =>
+    `<button type="button" class="preset-btn ${selectedPreset===p.id?'active':''}" onclick="selectPreset('${p.id}')">${p.label}</button>`
+  ).join('');
+}
+
+function selectPreset(id) {
+  selectedPreset = id;
+  renderPresets();
+  const p = presets.find(x => x.id === id);
+  if (p && !document.getElementById('storyTheme').value.trim()) {
+    document.getElementById('storyTheme').placeholder = p.theme;
+  }
+}
+
+async function loadStoryConfig() {
+  const c = await (await fetch('/api/config')).json();
+  const s = c.story || {};
+  document.getElementById('stLlmUrl').value = s.llm_base_url || '';
+  document.getElementById('stLlmKey').value = s.llm_api_key || '';
+  document.getElementById('stLlmModel').value = s.llm_model || '';
+  document.getElementById('stLlmInt').value = s.min_llm_interval_s ?? 16;
+  document.getElementById('stSrVip').checked = s.sr_priority !== false;
+}
+
+async function saveStoryConfig() {
+  const body = {
+    story: {
+      llm_base_url: document.getElementById('stLlmUrl').value.trim(),
+      llm_api_key: document.getElementById('stLlmKey').value.trim(),
+      llm_model: document.getElementById('stLlmModel').value.trim(),
+      min_llm_interval_s: Number(document.getElementById('stLlmInt').value || 16),
+      sr_priority: document.getElementById('stSrVip').checked,
+    }
+  };
+  const r = await fetch('/api/config', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  if (!r.ok) { banner('保存配置失败', 'err'); return; }
+  banner('导演 LLM 与 VIP 超分配置已保存', 'ok');
+  refreshAll();
+}
+
+async function shootEpisode(continueFrom=null, choiceText='') {
+  const btn = document.getElementById('btnShoot');
+  btn.disabled = true;
+  try {
+    const payload = {
+      preset: selectedPreset,
+      theme: continueFrom ? choiceText : document.getElementById('storyTheme').value.trim(),
+      panels: Number(document.getElementById('storyPanels').value || 4),
+    };
+    if (continueFrom) {
+      payload.continue_from = continueFrom;
+      payload.choice_text = choiceText;
+    }
+    const r = await fetch('/api/stories/create', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '创建失败');
+    banner(continueFrom ? `已开拍续集「${choiceText}」…` : '已提交新小剧场，导演正在写分镜并排队出图！', 'ok');
+    if (!continueFrom) document.getElementById('storyTheme').value = '';
+    await refreshAll(d.id);
+  } catch (e) {
+    banner('开拍失败: ' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function statusBadge(ep) {
+  if (ep.status === 'ready') return `<span class="badge ready">成片 ${ep.ready_panels}/${ep.panel_count}</span>`;
+  if (ep.status === 'error') return `<span class="badge err">失败</span>`;
+  const map = {queued:'排队中', scripting:'写剧本中', encoding:'编码中', rendering:'算图中', sr:`VIP超分 ${ep.ready_panels}/${ep.panel_count}`};
+  return `<span class="badge busy">${map[ep.status] || ep.status}</span>`;
+}
+
+function renderEpisodeList() {
+  document.getElementById('epCount').textContent = `${episodes.length} 集`;
+  const el = document.getElementById('epList');
+  if (!episodes.length) {
+    el.innerHTML = '<div class="sub" style="padding:18px 6px;text-align:center">还没有剧集，点上方「🎬 开拍一集」开始第一话！</div>';
+    return;
+  }
+  el.innerHTML = episodes.map(ep => {
+    const active = currentEp && currentEp.id === ep.id;
+    const thumb = ep.cover_url
+      ? `<img class="ep-thumb" src="${ep.cover_url}" alt="cover" />`
+      : `<div class="ep-thumb">${ep.status==='error'?'⚠️':'🎞️'}</div>`;
+    return `
+      <div class="ep-card ${active?'active':''}" onclick="selectEpisode('${ep.id}')">
+        ${thumb}
+        <div class="ep-meta">
+          <div class="ep-title">${ep.starred?'★ ':''}第${ep.episode_num}话 · ${esc(ep.title)}</div>
+          <div class="ep-sub">${statusBadge(ep)}<span>${ep.backend || ''}</span></div>
+          <div class="sub" style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ep.stage_detail || ep.summary || '')}</div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+async function selectEpisode(epId, keepIdx=false) {
+  const r = await fetch(`/api/stories/${epId}`);
+  if (!r.ok) return;
+  const prevId = currentEp ? currentEp.id : null;
+  currentEp = await r.json();
+  if (!keepIdx || prevId !== epId) currentPanelIdx = 0;
+  renderEpisodeList();
+  renderStage();
+}
+
+function stepPanel(delta) {
+  if (!currentEp || !(currentEp.panels || []).length) return;
+  const n = currentEp.panels.length;
+  currentPanelIdx = (currentPanelIdx + delta + n) % n;
+  renderStage();
+}
+
+function jumpPanel(idx) {
+  currentPanelIdx = idx;
+  renderStage();
+}
+
+function renderStage() {
+  if (!currentEp) {
+    document.getElementById('stageEmpty').style.display = 'block';
+    document.getElementById('stageWrap').style.display = 'none';
+    return;
+  }
+  document.getElementById('stageEmpty').style.display = 'none';
+  document.getElementById('stageWrap').style.display = 'flex';
+
+  document.getElementById('epTitle').textContent = `第 ${currentEp.episode_num} 话 · ${currentEp.title}`;
+  document.getElementById('epBadge').outerHTML = statusBadge(currentEp).replace('<span ', '<span id="epBadge" ');
+  const t = currentEp.timings || {};
+  const tStr = t.total_s ? ` · LLM ${t.llm_s}s / 算图 ${t.render_s}s / VIP超分 ${t.sr_s}s` : '';
+  document.getElementById('epSummary').textContent = (currentEp.summary || currentEp.stage_detail || '') + tStr;
+  document.getElementById('btnStar').textContent = currentEp.starred ? '★ 已收藏' : '☆ 收藏';
+
+  const panels = currentEp.panels || [];
+  if (currentPanelIdx >= panels.length) currentPanelIdx = Math.max(0, panels.length - 1);
+  const p = panels[currentPanelIdx];
+
+  document.getElementById('panelIdxChip').textContent = panels.length ? `镜 ${currentPanelIdx + 1} / ${panels.length}` : '剧本中…';
+
+  const img = document.getElementById('vnImg');
+  const ph = document.getElementById('vnPlaceholder');
+  const sb = document.getElementById('vnSubbox');
+
+  if (p && p.image_url) {
+    img.src = p.image_url;
+    img.style.display = 'block';
+    ph.style.display = 'none';
+    const srTxt = p.sr_applied ? `⚡ 0.75B SR ${p.width}×${p.height}` : `${p.width}×${p.height}`;
+    document.getElementById('panelResChip').textContent = srTxt;
+  } else {
+    img.style.display = 'none';
+    ph.style.display = 'flex';
+    document.getElementById('vnStageTxt').textContent = currentEp.error ? `出错: ${currentEp.error}` : (currentEp.stage_detail || '正在生成…');
+    document.getElementById('panelResChip').textContent = currentEp.status;
+  }
+
+  if (p && p.dialogue) {
+    sb.style.display = 'block';
+    document.getElementById('vnSpeaker').textContent = p.speaker || 'Lyra';
+    document.getElementById('vnMood').textContent = MOOD_LABELS[p.mood] || p.mood || 'warm';
+    document.getElementById('vnDialogue').textContent = p.dialogue;
+  } else {
+    sb.style.display = 'none';
+  }
+
+  document.getElementById('panelDots').innerHTML = panels.map((pp, i) =>
+    `<button class="dot-btn ${i===currentPanelIdx?'active':''} ${pp.status==='ready'?'ready':''}" onclick="jumpPanel(${i})">${i+1}</button>`
+  ).join('');
+
+  const cbox = document.getElementById('choicesBox');
+  const choices = currentEp.choices || [];
+  if (currentEp.status === 'ready' && choices.length && currentPanelIdx === panels.length - 1) {
+    cbox.style.display = 'flex';
+    document.getElementById('choicesBtns').innerHTML = choices.map(ch =>
+      `<button class="choice-btn" onclick="shootEpisode('${currentEp.id}', ${JSON.stringify(ch).replace(/"/g,'&quot;')})"><span>${esc(ch)}</span><span>→ 续拍</span></button>`
+    ).join('');
+  } else {
+    cbox.style.display = 'none';
+  }
+
+  const pd = document.getElementById('promptDetail');
+  pd.innerHTML = p
+    ? `<div><strong>Visual Anchor:</strong> ${esc(currentEp.visual_anchor)}</div><div style="margin-top:5px"><strong>Panel #${p.idx} Prompt:</strong> ${esc(p.prompt)}</div>`
+    : esc(currentEp.stage_detail || '');
+}
+
+async function toggleStar() {
+  if (!currentEp) return;
+  const r = await fetch(`/api/stories/${currentEp.id}/star`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({starred: !currentEp.starred}),
+  });
+  if (r.ok) refreshAll(currentEp.id);
+}
+
+async function deleteCurrent() {
+  if (!currentEp || !confirm(`确定删除「${currentEp.title}」吗？`)) return;
+  const delId = currentEp.id;
+  const r = await fetch(`/api/stories/${delId}`, {method:'DELETE'});
+  if (r.ok) {
+    currentEp = null;
+    banner('已删除剧集', 'ok');
+    refreshAll();
+  }
+}
+
+async function refreshAll(focusId=null) {
+  const d = await (await fetch('/api/stories?limit=60')).json();
+  const st = d.status || {};
+  presets = st.presets || [];
+  renderPresets();
+  document.getElementById('llmPill').textContent = `导演 LLM: ${st.effective_llm_model || '未配置'}`;
+  document.getElementById('llmPill').className = 'pill ' + (st.effective_llm_model ? 'ok' : 'warn');
+  document.getElementById('vipPill').textContent = `⚡ .18 VIP超分: 排队 ${st.sr_priority_queue_len || 0} / 完成 ${st.sr_priority_completed || 0}`;
+
+  episodes = d.episodes || [];
+  renderEpisodeList();
+  const targetId = focusId || (currentEp ? currentEp.id : (episodes[0] ? episodes[0].id : null));
+  if (targetId && episodes.some(e => e.id === targetId)) {
+    await selectEpisode(targetId, true);
+  } else {
+    currentEp = null;
+    renderStage();
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (['INPUT','TEXTAREA','SELECT'].includes((e.target||{}).tagName)) return;
+  if (e.key === 'ArrowLeft') stepPanel(-1);
+  if (e.key === 'ArrowRight') stepPanel(1);
+});
+
+// Touch swipe support on mobile
+let touchX = null;
+document.getElementById('vnFrame').addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, {passive:true});
+document.getElementById('vnFrame').addEventListener('touchend', e => {
+  if (touchX == null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) > 40) stepPanel(dx < 0 ? 1 : -1);
+}, {passive:true});
+
+loadStoryConfig();
+refreshAll();
+setInterval(() => {
+  const busy = episodes.some(e => !['ready','error'].includes(e.status));
+  if (busy) refreshAll();
+}, 2500);
+</script>
+</body>
+</html>

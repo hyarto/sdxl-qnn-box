@@ -9,11 +9,12 @@ import signal
 import threading
 from http.server import ThreadingHTTPServer
 
-from feed_studio import api, archiver, critic, state, workers
+from feed_studio import api, archiver, critic, sr_worker, state, story_engine, workers
 
 
 def main():
     state.init_store()
+    story_engine.init_story_store()
 
     def _close_db():
         if state.items_db is not None:
@@ -43,6 +44,8 @@ def main():
     cfg = state.load_config()
     threading.Thread(target=archiver.archiver_loop, daemon=True).start()
     threading.Thread(target=critic.critic_loop, daemon=True).start()
+    threading.Thread(target=sr_worker.sr_worker_loop, daemon=True).start()
+    threading.Thread(target=story_engine.story_worker_loop, daemon=True).start()
     if cfg["worker"].get("running", False):
         workers.start_workers()
 

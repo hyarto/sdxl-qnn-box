@@ -21,7 +21,7 @@ except ImportError:
     def clamp_prompt_for_te(p, max_chars=480): return p
     def heal_te_services(reason, te_url=""): return False
 
-from . import prompt_agent, state
+from . import prompt_agent, sr_worker, state
 
 
 def ensure_sdxl_model(target_model: str):
@@ -80,6 +80,23 @@ def worker_loop(worker_idx: int, switch_lock: threading.Lock, last_checked: list
             out_h = int(res.get("height", 1024))
             seed = int(res.get("seed", 0))
             model_used = str(res.get("model", task["model"]))
+
+            if (cfg.get("sr") or {}).get("enabled", False):
+                act = sr_worker.enqueue_or_random_drop({
+                    "source": f"w{worker_idx}",
+                    "png_raw": png_raw,
+                    "task_id": task["id"],
+                    "prompt": prompt,
+                    "attrs": attrs,
+                    "aspect_ratio": ar,
+                    "width": out_w,
+                    "height": out_h,
+                    "seed": seed,
+                    "model": model_used,
+                })
+                print(f"[sdxl-feed] w{worker_idx} raw {out_w}x{out_h} -> sr({act}) q={state.sr_state['queue_len']} raw={state.sr_state.get('bypassed_raw', 0)}", flush=True)
+                continue
+
             item_id = uuid.uuid4().hex[:12]
 
             tmp_png = os.path.join(state.PNG_DIR, f".tmp_{item_id}.png")
@@ -403,6 +420,49 @@ def gpu22_collector_loop():
             attrs_list = entry["attrs_list"]
             seeds = entry["seeds"]
             bs = len(prompts)
+
+            if (cfg.get("sr") or {}).get("enabled", False):
+                idxs = list(range(bs))
+                random.shuffle(idxs)
+                enq = rep = drp = 0
+                for idx in idxs:
+                    png_raw = png_map.get(idx)
+                    if not png_raw:
+                        continue
+                    act = sr_worker.enqueue_or_random_drop({
+                        "source": "gpu22",
+                        "png_raw": png_raw,
+                        "task_id": entry["task_id"],
+                        "prompt": prompts[idx],
+                        "attrs": attrs_list[idx],
+                        "aspect_ratio": state.FIXED_ASPECT_RATIO,
+                        "width": state.GPU22_WIDTH,
+                        "height": state.GPU22_HEIGHT,
+                        "seed": seeds[idx],
+                        "model": f"qwen_image_2_1_turbo_gpu22_{state.GPU22_WIDTH}x{state.GPU22_HEIGHT}",
+                    })
+                    if act == "enqueued":
+                        enq += 1
+                    elif act == "replaced":
+                        rep += 1
+                    else:
+                        drp += 1
+                tim = job_info.get("timings") or {}
+                dit_total = float(tim.get("total_s") or (time.time() - entry["submitted_at"]))
+                s_per = float(tim.get("s_per_item_e2e") or (dit_total / max(bs, 1)))
+                with state.runtime_lock:
+                    state.gpu22_state["session_generated"] += bs
+                    state.gpu22_state["last_batch_s"] = round(dit_total, 2)
+                    state.gpu22_state["last_s_per_img"] = round(s_per, 2)
+                    state.gpu22_state["last_ok_ts"] = time.time()
+                    state.gpu22_state["last_error"] = None
+                print(
+                    f"[sdxl-feed] gpu22 harvested {jid} x{bs} -> sr(enq={enq},rep={rep},drop={drp}) "
+                    f"q={state.sr_state['queue_len']} total_raw={state.sr_state.get('bypassed_raw', 0)} gpu={dit_total:.2f}s",
+                    flush=True,
+                )
+                continue
+
             new_recs = []
             for idx in range(bs):
                 png_raw = png_map.get(idx)

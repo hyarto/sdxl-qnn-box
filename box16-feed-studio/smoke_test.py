@@ -202,6 +202,21 @@ def run_smoke(base: str) -> int:
         return "404=OK OPTIONS/CORS=204"
     check("404 + OPTIONS CORS", t_neg)
 
+    # 14. Story Theater UI & APIs
+    def t_stories():
+        code, _, raw, ms = http_req(base, "GET", "/stories")
+        assert code == 200 and b"story_theater" not in raw or b"Story Theater" in raw
+        code2, _, raw2, ms2 = http_req(base, "GET", "/api/stories/status")
+        assert code2 == 200, f"HTTP {code2}"
+        st = json.loads(raw2)
+        assert st.get("ok") is True and st.get("worker_started") is True
+        code3, _, raw3, _ = http_req(base, "GET", "/api/stories?limit=5")
+        assert code3 == 200
+        ls = json.loads(raw3)
+        assert isinstance(ls.get("episodes"), list)
+        return f"html={len(raw)}B worker=True llm={st.get('effective_llm_model')} eps={len(ls['episodes'])} ({ms2:.0f}ms)"
+    check("GET /stories + /api/stories", t_stories)
+
     print(f"\nSUMMARY: {passed} passed, {failed} failed (target={base})")
     return 0 if failed == 0 else 1
 
