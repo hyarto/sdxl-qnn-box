@@ -412,13 +412,6 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, {"count": len(rows), "items": rows})
             return
 
-        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
-            ep_id = path.split("/")[3]
-            if not story_engine.delete_episode(ep_id):
-                self._json(404, {"error": "Episode not found"})
-                return
-            self._json(200, {"ok": True, "deleted_id": ep_id})
-            return
         self._json(404, {"error": f"Not found: {path}"})
 
     def do_PUT(self):
@@ -554,13 +547,6 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(200, state.task_public(t))
             return
 
-        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
-            ep_id = path.split("/")[3]
-            if not story_engine.delete_episode(ep_id):
-                self._json(404, {"error": "Episode not found"})
-                return
-            self._json(200, {"ok": True, "deleted_id": ep_id})
-            return
         self._json(404, {"error": f"Not found: {path}"})
 
     def do_POST(self):
@@ -767,6 +753,14 @@ class FeedHandler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
             return
 
+        if path == "/api/stories/submit_script":
+            try:
+                ep = story_engine.submit_direct_script(body)
+                self._json(200, ep)
+            except Exception as e:
+                self._json(400, {"error": str(e)})
+            return
+
         if re.match(r"^/api/stories/[a-zA-Z0-9_-]+/star$", path):
             ep_id = path.split("/")[3]
             ep = story_engine.set_episode_starred(ep_id, bool(body.get("starred", True)))
@@ -786,13 +780,6 @@ class FeedHandler(BaseHTTPRequestHandler):
             self._json(200, state.item_public(rec))
             return
 
-        if re.match(r"^/api/stories/[a-zA-Z0-9_-]+$", path):
-            ep_id = path.split("/")[3]
-            if not story_engine.delete_episode(ep_id):
-                self._json(404, {"error": "Episode not found"})
-                return
-            self._json(200, {"ok": True, "deleted_id": ep_id})
-            return
         self._json(404, {"error": f"Not found: {path}"})
 
     def do_DELETE(self):

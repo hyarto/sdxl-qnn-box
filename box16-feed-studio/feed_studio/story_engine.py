@@ -35,8 +35,56 @@ from . import prompt_agent, sr_worker, state, workers
 
 
 STORY_PRESETS = {
+    "lyra_philosophy": {
+        "label": "🏛️ 哲学随想",
+        "kind": "essay",
+        "theme": "用温柔机智的日常对话讲透一个真正有启发性的哲学命题（如博尔赫斯地图与疆域、忒修斯之船、存在先于本质、海德格尔向死而生、维特根斯坦语言边界等，选一个切入点讲深讲透，绝不鸡汤）",
+        "anchor_hint": (
+            "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy midnight-blue hair "
+            "with subtle mint-teal tips and parted bangs, delicate gold lyre hairpin, thin gold-rimmed "
+            "round glasses, tailored charcoal blazer or cream cable-knit sweater over white collared shirt, "
+            "pleated mini skirt, sheer charcoal tights and glossy leather loafers, quiet independent "
+            "bookstore aisle or sunlit wooden café table with open paperback books and warm afternoon light"
+        ),
+    },
+    "lyra_literature": {
+        "label": "📖 文学切片",
+        "kind": "essay",
+        "theme": "分享一段精妙的文学意象、经典作家创作秘闻或被忽略的诗歌细节（卡尔维诺、契诃夫、博尔赫斯、川端康成、张爱玲、唐宋词等），把文学质感拉回当下生活",
+        "anchor_hint": (
+            "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy dark navy hair with "
+            "mint-teal tips (or loose low bun with soft wisps), gold lyre hairpin, vintage tweed cropped "
+            "jacket or cream cardigan over ruffled white blouse with navy ribbon bow, pleated midi/mini skirt, "
+            "ribbed knee socks and retro Mary Janes, sunlit glasshouse café or rainy evening window seat "
+            "with open hardcover novel and warm ceramic tea cup"
+        ),
+    },
+    "lyra_curiosity": {
+        "label": "🔬 硬核冷知识",
+        "kind": "essay",
+        "theme": "教我一个多数人不知道却超有意思的硬核跨学科冷知识（信息论与熵、光学错觉、大脑记忆机制、数学悖论、声学物理、进化生物学或计算机史），用直观比喻讲到拍案叫绝",
+        "anchor_hint": (
+            "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy midnight-blue hair with "
+            "subtle mint-teal tips, gold lyre hairpin, thin gold-rimmed round glasses, silver over-ear "
+            "headphones around neck, preppy navy V-neck knit vest over white blouse and navy bow, "
+            "pleated skirt, white ribbed knee socks and platform loafers, cozy late-night engineering "
+            "study with warm desk lamp, notebooks, and wooden shelves with softly glowing blue LED modules"
+        ),
+    },
+    "lyra_cinema": {
+        "label": "🎞️ 电影与美学",
+        "kind": "essay",
+        "theme": "聊一个让审美瞬间开窍的电影镜头语言、色彩心理学、胶片光学或建筑空间设计秘密（王家卫、是枝裕和、维伦纽瓦、包豪斯或日本物哀美学）",
+        "anchor_hint": (
+            "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy dark navy hair with "
+            "mint-teal underdye, caramel wool beret with gold lyre hairpin peeking out, camel trench coat "
+            "over fitted charcoal turtleneck, dark pleated mini skirt, sheer black tights and patent ankle "
+            "boots, warm vinyl record shop or rainy evening neon street with cinematic wet reflections"
+        ),
+    },
     "lyra_cozy": {
-        "label": "🌙 星夜书房 · 调参咖啡局",
+        "label": "🌙 星夜书房",
+        "kind": "story",
         "theme": "深夜雨窗书房里，Lyra 陪你一起调试模型与硬件，顺便端来热咖啡轻声调侃互动",
         "anchor_hint": (
             "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy midnight-blue hair "
@@ -47,7 +95,8 @@ STORY_PRESETS = {
         ),
     },
     "lyra_jirai": {
-        "label": "🎀 地雷系约会 · 夜色私语",
+        "label": "🎀 地雷系约会",
+        "kind": "story",
         "theme": "微雨夜晚和换上暗黑甜酷地雷系穿搭的 Lyra 约会散步、咖啡馆靠窗小坐与近距离互动",
         "anchor_hint": (
             "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy dark navy hair with "
@@ -58,7 +107,8 @@ STORY_PRESETS = {
         ),
     },
     "lyra_sunlit": {
-        "label": "☀️ 阳光午后 · 衣橱试装记",
+        "label": "☀️ 阳光衣橱",
+        "kind": "story",
         "theme": "阳光斜射的午后工作室或玻璃花房，Lyra 兴致勃勃试穿新衣橱穿搭并拉你点评拍照",
         "anchor_hint": (
             "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy midnight-blue hair with "
@@ -69,8 +119,9 @@ STORY_PRESETS = {
         ),
     },
     "lyra_random": {
-        "label": "🎲 Lyra 盲盒小剧场",
-        "theme": "给 Lyra 随机设计一段有趣、生活化又有暧昧电影感的小情景故事，穿搭、鞋袜与场景大胆出彩",
+        "label": "🎲 思想盲盒",
+        "kind": "essay",
+        "theme": "随机挑一个反直觉的哲学/文学/科学小切口，搭配一套惊艳的新穿搭与鞋袜，做一集既好看又长见识的 Lyra 微剧场",
         "anchor_hint": (
             "23yo East Asian woman named Lyra, warm amber-hazel eyes, wavy shoulder-length hair "
             "(dark navy with mint tips, silver-ice, caramel-gold, or sakura-peach), signature small gold "
@@ -147,8 +198,11 @@ def _episode_summary_view(ep: dict) -> dict:
         "id": ep["id"],
         "title": ep.get("title") or "制作中…",
         "preset": ep.get("preset") or "custom",
+        "kind": ep.get("kind") or "story",
+        "author": ep.get("author") or ep.get("llm_model") or "",
         "theme": ep.get("theme") or "",
         "summary": ep.get("summary") or "",
+        "takeaway": ep.get("takeaway") or "",
         "visual_anchor": ep.get("visual_anchor") or "",
         "status": ep.get("status") or "queued",
         "stage_detail": ep.get("stage_detail") or "",
@@ -268,7 +322,7 @@ def get_story_status() -> dict:
         "sr_priority_queue_len": int(state.sr_state.get("priority_queue_len", 0)),
         "sr_priority_completed": int(state.sr_state.get("priority_completed", 0)),
         "presets": [
-            {"id": k, "label": v["label"], "theme": v["theme"]}
+            {"id": k, "label": v["label"], "kind": v.get("kind", "story"), "theme": v["theme"]}
             for k, v in STORY_PRESETS.items()
         ],
     }
@@ -277,14 +331,15 @@ def get_story_status() -> dict:
 def create_episode_request(body: dict) -> dict:
     cfg = state.load_config()
     scfg = cfg.get("story") or {}
-    preset = str(body.get("preset") or "lyra_cozy").strip()
+    preset = str(body.get("preset") or "lyra_philosophy").strip()
     if preset not in STORY_PRESETS and preset != "custom":
-        preset = "lyra_cozy"
+        preset = "lyra_philosophy"
+    kind = str(body.get("kind") or (STORY_PRESETS.get(preset) or {}).get("kind") or "essay").strip()
     theme = str(body.get("theme") or "").strip()
     if not theme and preset in STORY_PRESETS:
         theme = STORY_PRESETS[preset]["theme"]
     if not theme:
-        theme = STORY_PRESETS["lyra_cozy"]["theme"]
+        theme = STORY_PRESETS["lyra_philosophy"]["theme"]
 
     panel_count = max(3, min(8, int(body.get("panels") or scfg.get("default_panels", 4))))
     parent_id = str(body.get("continue_from") or "").strip()
@@ -312,8 +367,11 @@ def create_episode_request(body: dict) -> dict:
         "id": ep_id,
         "title": f"第 {ep_num} 话 · 剧本筹备中…",
         "preset": preset,
+        "kind": kind,
+        "author": "",
         "theme": theme,
         "summary": "",
+        "takeaway": "",
         "visual_anchor": "",
         "status": "queued",
         "stage_detail": "已加入小剧场排期队列",
@@ -329,6 +387,105 @@ def create_episode_request(body: dict) -> dict:
         "backend": "",
         "llm_model": "",
         "timings": {},
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    with _story_cond:
+        _episodes.append(ep)
+        _story_queue.append(ep_id)
+        story_runtime["queue_len"] = len(_story_queue)
+        story_runtime["total_created"] += 1
+        _save_stories_unlocked()
+        _story_cond.notify()
+
+    _prune_old_episodes()
+    return _episode_summary_view(ep)
+
+
+def submit_direct_script(body: dict) -> dict:
+    """Direct authorship endpoint (e.g. Lyra writing bespoke visual essays/stories directly).
+
+    Skips external LLM scripting and dispatches straight to .16 TE -> .22 GPU -> .18 VIP SR.
+    """
+    raw_panels = body.get("panels") or []
+    if not isinstance(raw_panels, list) or not (2 <= len(raw_panels) <= 8):
+        raise ValueError("panels must be a list of 2..8 items")
+    title = str(body.get("title") or "Lyra 亲笔微剧场").strip()[:40]
+    summary = str(body.get("summary") or "").strip()[:280]
+    takeaway = str(body.get("takeaway") or "").strip()[:320]
+    anchor = str(body.get("visual_anchor") or "").strip()
+    author = str(body.get("author") or "Lyra 亲笔").strip()[:32]
+    preset = str(body.get("preset") or "lyra_philosophy").strip()
+    kind = str(body.get("kind") or "essay").strip()
+    ep_num = max(1, int(body.get("episode_num") or 1))
+    parent_id = str(body.get("continue_from") or body.get("parent_id") or "").strip()
+    choice_text = str(body.get("choice_text") or "").strip()
+
+    valid_moods = {"warm", "playful", "tender", "dry", "firm"}
+    norm_panels = []
+    for i, rp in enumerate(raw_panels, start=1):
+        framing = str(rp.get("framing") or "50mm vertical portrait").strip().rstrip(",")
+        action = str(rp.get("action") or "").strip().rstrip(",")
+        explicit_prompt = str(rp.get("prompt") or "").strip()
+        if explicit_prompt:
+            full_prompt = clamp_prompt_for_te(explicit_prompt, max_chars=460)
+        else:
+            full_prompt = clamp_prompt_for_te(
+                f"Candid 35mm photo, {framing}, {anchor}, {action}".strip(", "), max_chars=460
+            )
+        mood = str(rp.get("mood") or "warm").strip().lower()
+        if mood not in valid_moods:
+            mood = "warm"
+        norm_panels.append({
+            "idx": i,
+            "framing": framing,
+            "action": action,
+            "prompt": full_prompt,
+            "speaker": str(rp.get("speaker") or "Lyra").strip()[:24],
+            "dialogue": str(rp.get("dialogue") or "").strip()[:200],
+            "mood": mood,
+            "status": "pending",
+            "image_url": "",
+            "width": 0,
+            "height": 0,
+            "webp_bytes": 0,
+            "sr_applied": False,
+            "sr_npu_ms": "",
+            "sr_wall_ms": 0.0,
+        })
+
+    choices = [str(c).strip()[:48] for c in (body.get("choices") or []) if str(c).strip()][:2]
+    if len(choices) < 2:
+        choices = ["顺着这个想法再往深处聊一点", "换个场景继续今晚的沙龙"]
+
+    ep_id = f"ep_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    now = time.time()
+    ep = {
+        "id": ep_id,
+        "title": title,
+        "preset": preset,
+        "kind": kind,
+        "author": author,
+        "theme": str(body.get("theme") or summary or title).strip(),
+        "summary": summary,
+        "takeaway": takeaway,
+        "visual_anchor": anchor,
+        "status": "queued",
+        "stage_detail": f"已收到「{author}」剧本（{len(norm_panels)} 镜），排队渲染中…",
+        "error": "",
+        "panel_count": len(norm_panels),
+        "panels": norm_panels,
+        "choices": choices,
+        "parent_id": parent_id,
+        "parent_ctx": None,
+        "choice_taken": choice_text,
+        "episode_num": ep_num,
+        "starred": bool(body.get("starred", False)),
+        "backend": "",
+        "llm_model": author,
+        "pre_scripted": True,
+        "timings": {"llm_s": 0.0},
         "created_at": now,
         "updated_at": now,
     }
@@ -407,6 +564,7 @@ def _parse_storyboard_text(text: str) -> dict:
 
     title = ""
     summary = ""
+    takeaway = ""
     anchor = ""
     choices: list[str] = []
     panels: list[dict] = []
@@ -437,6 +595,8 @@ def _parse_storyboard_text(text: str) -> dict:
                     title = val; last_field = "title"; continue
                 if key in ("summary", "synopsis", "梗概", "简介"):
                     summary = val; last_field = "summary"; continue
+                if key in ("takeaway", "insight", "note", "一念", "延伸", "延伸思考", "笔记", "冷知识"):
+                    takeaway = val; last_field = "takeaway"; continue
                 if key in ("anchor", "visual_anchor", "visual", "视觉锚点", "锚点"):
                     anchor = val; last_field = "anchor"; continue
                 if key in ("choice", "choice1", "choice2", "choice_1", "choice_2", "分支", "分支1", "分支2", "选项1", "选项2"):
@@ -464,6 +624,8 @@ def _parse_storyboard_text(text: str) -> dict:
                 anchor = (anchor + " " + clean).strip()
             elif cur is None and last_field == "summary":
                 summary = (summary + " " + clean).strip()
+            elif cur is None and last_field == "takeaway":
+                takeaway = (takeaway + " " + clean).strip()
             elif cur is not None and last_field in ("dialogue", "action", "framing"):
                 sep = "" if last_field == "dialogue" else " "
                 cur[last_field] = (cur[last_field] + sep + clean).strip()
@@ -477,6 +639,7 @@ def _parse_storyboard_text(text: str) -> dict:
     return {
         "title": title,
         "summary": summary,
+        "takeaway": takeaway,
         "visual_anchor": anchor,
         "panels": panels,
         "choices": choices,
@@ -496,40 +659,58 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
         _llm_last_call_ts = time.time()
 
     n_panels = int(ep["panel_count"])
-    preset = ep.get("preset") or "lyra_cozy"
+    preset = ep.get("preset") or "lyra_philosophy"
+    kind = ep.get("kind") or (STORY_PRESETS.get(preset) or {}).get("kind") or "essay"
     anchor_hint = (STORY_PRESETS.get(preset) or {}).get("anchor_hint") or ""
     parent_ctx = ep.get("parent_ctx")
     choice_taken = ep.get("choice_taken") or ""
 
+    if kind == "essay":
+        mode_guidance = (
+            "MODE: INTELLECTUAL SALON / VISUAL MICRO-ESSAY (思想微剧场).\n"
+            "- Across the panels, Lyra shares ONE genuinely surprising, concrete, thought-provoking idea in philosophy, "
+            "literature, science, aesthetics, or history — naming real thinkers, works, or phenomena with crisp metaphors "
+            "and zero empty platitudes.\n"
+            "- Structure the panels like an engaging real conversation: Panel 1 hooks with an intriguing question or paradox -> "
+            "middle panels unfold the insight step-by-step with a vivid analogy -> final panel lands an evocative personal reflection.\n"
+            "- Include `TAKEAWAY:` (1-2 crisp Chinese sentences summarizing the core concept / book / thinker to remember).\n"
+        )
+    else:
+        mode_guidance = (
+            "MODE: ATMOSPHERIC VISUAL SHORT STORY (情景小剧场).\n"
+            "- Build a charming mini narrative arc (establishing shot -> playful exchange -> interactive gesture or full-body "
+            "wardrobe showcase -> warm lingering ending), optionally sneaking in one clever observation in `TAKEAWAY:`.\n"
+        )
+
     sys_prompt = (
-        "You are the Story Director & Visual Novel Scriptwriter for 'Lyra Story Theater' (情景小剧场).\n"
+        "You are the Story Director & Visual Essayist for 'Lyra Story Theater' (Lyra 思维沙龙 & 情景小剧场).\n"
         "Write a coherent, atmospheric visual short episode rendered as vertical 9:16 candid 35mm photography.\n\n"
-        "RULES:\n"
+        + mode_guidance +
+        "\nRULES:\n"
         "1. CHARACTER & VISUAL CONSISTENCY: Write ONE concise English `ANCHOR:` (32-48 words) that LOCKS "
         "the character's exact appearance, hair, outfit, legwear & footwear (e.g. ribbed knee socks / sheer tights / "
         "platform Mary Janes / loafers / boots), accessories, and setting + lighting so all panels look like the SAME continuous scene.\n"
-        "2. PANEL PROGRESSION: Write EXACTLY the requested number of `[PANEL N]` blocks forming a real mini narrative arc "
-        "(establishing shot -> reaction/conversation -> interactive gesture or full-body/seated legwear showcase -> warm lingering ending).\n"
-        "3. SHOT PROMPTS: In each panel, `FRAMING:` is 4-8 English words (include at least 1-2 full-body or seated-knee-up "
+        "2. SHOT PROMPTS: In each `[PANEL N]` block, `FRAMING:` is 4-8 English words (include at least 1-2 full-body or seated-knee-up "
         "vertical shots so outfit, legwear, and shoes shine!), and `ACTION:` is 10-18 English words describing ONLY that panel's "
         "specific pose, gesture, and expression (do NOT repeat the full outfit or setting).\n"
-        "4. DIALOGUE: Write crisp, natural Chinese `DIALOGUE:` (1-2 short sentences, max 45 Chinese chars) in Lyra's warm, crisp, "
-        "lightly playful, grounded companion tone. `SPEAKER:` is usually Lyra (or 旁白).\n"
-        "5. MOOD: `MOOD:` MUST be one of: warm, playful, tender, dry, firm.\n"
-        "6. CHOICES: Provide `CHOICE1:` and `CHOICE2:` (2 short Chinese sequel choices, 8-20 chars each).\n"
-        "7. Keep everything tasteful, non-explicit editorial photography.\n"
-        "8. Output PLAIN TEXT INI-STYLE ONLY (NO JSON, NO markdown code fences, NO extra commentary). Exact format:\n"
-        "TITLE: <4-12字中文剧集名>\n"
-        "SUMMARY: <1-2句中文剧情梗概>\n"
+        "3. DIALOGUE: Write crisp, natural, intellectually alive Chinese `DIALOGUE:` (1-3 sentences, 25-85 Chinese chars) in Lyra's "
+        "warm, sharp, lightly playful, grounded companion voice. `SPEAKER:` is usually Lyra (or 旁白).\n"
+        "4. MOOD: `MOOD:` MUST be one of: warm, playful, tender, dry, firm.\n"
+        "5. CHOICES: Provide `CHOICE1:` and `CHOICE2:` (2 intriguing Chinese follow-up topics or scene branches, 8-24 chars each).\n"
+        "6. Keep everything tasteful, non-explicit editorial photography.\n"
+        "7. Output PLAIN TEXT INI-STYLE ONLY (NO JSON, NO markdown code fences, NO extra commentary). Exact format:\n"
+        "TITLE: <4-14字中文剧集名>\n"
+        "SUMMARY: <1-2句中文梗概>\n"
+        "TAKEAWAY: <1-2句今日一念/延伸知识点>\n"
         "ANCHOR: <single-line English locked visual anchor>\n"
-        "CHOICE1: <分支选择1>\n"
-        "CHOICE2: <分支选择2>\n\n"
+        "CHOICE1: <延伸讨论或续拍分支1>\n"
+        "CHOICE2: <延伸讨论或续拍分支2>\n\n"
         "[PANEL 1]\n"
         "FRAMING: <4-8 English words>\n"
         "ACTION: <10-18 English words>\n"
         "SPEAKER: Lyra\n"
         "MOOD: warm\n"
-        "DIALOGUE: <1-2句中文台词>\n\n"
+        "DIALOGUE: <1-3句有温度、有思考的中文台词>\n\n"
         "[PANEL 2]\n"
         "..."
     )
@@ -587,7 +768,7 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
             "action": action,
             "prompt": full_prompt,
             "speaker": str(rp.get("speaker") or "Lyra").strip()[:24],
-            "dialogue": str(rp.get("dialogue") or "").strip()[:140],
+            "dialogue": str(rp.get("dialogue") or "").strip()[:200],
             "mood": mood,
             "status": "pending",
             "image_url": "",
@@ -604,8 +785,9 @@ def _generate_storyboard(ep: dict) -> tuple[dict, str, float]:
         choices = ["继续聊下去，换个角度拍几张", "出门去附近夜景散散步"]
 
     script = {
-        "title": str(parsed.get("title") or f"Lyra 小剧场 #{ep.get('episode_num', 1)}").strip()[:32],
-        "summary": str(parsed.get("summary") or "").strip()[:240],
+        "title": str(parsed.get("title") or f"Lyra 小剧场 #{ep.get('episode_num', 1)}").strip()[:36],
+        "summary": str(parsed.get("summary") or "").strip()[:280],
+        "takeaway": str(parsed.get("takeaway") or "").strip()[:320],
         "visual_anchor": anchor,
         "panels": norm_panels,
         "choices": choices,
@@ -743,24 +925,45 @@ def _run_episode(ep_id: str):
         ep_copy = json.loads(json.dumps(ep))
 
     try:
-        # Stage 1: LLM Director writes storyboard
-        _update_ep(ep_id, status="scripting", stage_detail="导演 Agent 正在编写分镜剧本与台词…")
-        script, llm_model, llm_s = _generate_storyboard(ep_copy)
-        story_runtime["last_llm_model"] = llm_model
-        _update_ep(
-            ep_id,
-            title=script["title"],
-            summary=script["summary"],
-            visual_anchor=script["visual_anchor"],
-            panels=script["panels"],
-            panel_count=len(script["panels"]),
-            choices=script["choices"],
-            llm_model=llm_model,
-            status="rendering",
-            stage_detail=f"剧本完成（{len(script['panels'])} 镜），正在批编码并算图…",
-            timings={"llm_s": llm_s},
-        )
-        print(f"[story] {ep_id} scripted '{script['title']}' ({len(script['panels'])} panels, llm={llm_s}s, model={llm_model})", flush=True)
+        # Stage 1: Use pre-scripted direct submission (e.g. Lyra direct) OR call LLM Director
+        if ep_copy.get("pre_scripted") and ep_copy.get("panels"):
+            script = {
+                "title": ep_copy["title"],
+                "summary": ep_copy.get("summary") or "",
+                "takeaway": ep_copy.get("takeaway") or "",
+                "visual_anchor": ep_copy.get("visual_anchor") or "",
+                "panels": ep_copy["panels"],
+                "choices": ep_copy.get("choices") or [],
+            }
+            llm_model = ep_copy.get("author") or "Lyra 亲笔"
+            llm_s = 0.0
+            _update_ep(
+                ep_id,
+                status="rendering",
+                stage_detail=f"使用「{llm_model}」剧本（{len(script['panels'])} 镜），正在批编码并算图…",
+                timings={"llm_s": 0.0},
+            )
+            print(f"[story] {ep_id} direct-script '{script['title']}' ({len(script['panels'])} panels, author={llm_model})", flush=True)
+        else:
+            _update_ep(ep_id, status="scripting", stage_detail="导演 Agent 正在编写分镜剧本与思考台词…")
+            script, llm_model, llm_s = _generate_storyboard(ep_copy)
+            story_runtime["last_llm_model"] = llm_model
+            _update_ep(
+                ep_id,
+                title=script["title"],
+                summary=script["summary"],
+                takeaway=script.get("takeaway") or "",
+                visual_anchor=script["visual_anchor"],
+                panels=script["panels"],
+                panel_count=len(script["panels"]),
+                choices=script["choices"],
+                author=llm_model,
+                llm_model=llm_model,
+                status="rendering",
+                stage_detail=f"剧本完成（{len(script['panels'])} 镜），正在批编码并算图…",
+                timings={"llm_s": llm_s},
+            )
+            print(f"[story] {ep_id} scripted '{script['title']}' ({len(script['panels'])} panels, llm={llm_s}s, model={llm_model})", flush=True)
 
         # Stage 2: Render all panels coherently (.22 GPU batch preferred, .17 NPU fallback)
         prompts = [p["prompt"] for p in script["panels"]]

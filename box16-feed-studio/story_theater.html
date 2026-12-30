@@ -184,6 +184,11 @@
 
         <div class="dots" id="panelDots"></div>
 
+        <div id="takeawayBox" class="choices-box" style="display:none;border-color:rgba(56,189,248,.4);background:rgba(56,189,248,.09)">
+          <div class="sub" style="color:#7dd3fc;font-weight:650">💡 今日一念 · 延伸思考</div>
+          <div id="takeawayTxt" style="font-size:13.5px;color:#e0f2fe;line-height:1.55"></div>
+        </div>
+
         <div id="choicesBox" class="choices-box" style="display:none">
           <div class="sub" style="color:#ddd6fe;font-weight:600">✨ 本话完 · 选一个分支直接续拍下一话（沿用本集人物穿搭与剧情）：</div>
           <div id="choicesBtns" style="display:flex;flex-direction:column;gap:7px"></div>
@@ -197,7 +202,7 @@
 
 <script>
 let presets = [];
-let selectedPreset = 'lyra_cozy';
+let selectedPreset = 'lyra_philosophy';
 let episodes = [];
 let currentEp = null;
 let currentPanelIdx = 0;
@@ -313,7 +318,7 @@ function renderEpisodeList() {
         ${thumb}
         <div class="ep-meta">
           <div class="ep-title">${ep.starred?'★ ':''}第${ep.episode_num}话 · ${esc(ep.title)}</div>
-          <div class="ep-sub">${statusBadge(ep)}<span>${ep.backend || ''}</span></div>
+          <div class="ep-sub">${statusBadge(ep)}${ep.author?`<span class="badge" style="color:#f9a8d4;border-color:rgba(255,111,165,.35)">${esc(ep.author)}</span>`:''}<span>${ep.backend || ''}</span></div>
           <div class="sub" style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ep.stage_detail || ep.summary || '')}</div>
         </div>
       </div>`;
@@ -397,6 +402,14 @@ function renderStage() {
   document.getElementById('panelDots').innerHTML = panels.map((pp, i) =>
     `<button class="dot-btn ${i===currentPanelIdx?'active':''} ${pp.status==='ready'?'ready':''}" onclick="jumpPanel(${i})">${i+1}</button>`
   ).join('');
+
+  const tbox = document.getElementById('takeawayBox');
+  if (currentEp.takeaway && currentPanelIdx === panels.length - 1) {
+    tbox.style.display = 'flex';
+    document.getElementById('takeawayTxt').textContent = currentEp.takeaway;
+  } else {
+    tbox.style.display = 'none';
+  }
 
   const cbox = document.getElementById('choicesBox');
   const choices = currentEp.choices || [];
