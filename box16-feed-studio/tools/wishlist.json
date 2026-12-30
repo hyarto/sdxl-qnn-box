@@ -1131,11 +1131,11 @@
       "angle": "同样是太阳白光穿过大气层，为什么空气分子偏挑短波蓝光散射，而稍大一点的水滴却对所有颜色一视同仁、把云染成纯白？",
       "visual_vibe": "晴朗山顶观景台与大片蓬松积云，天蓝针织开衫 + 白色百褶裙 + 白长袜与乐福鞋",
       "priority": 2,
-      "status": "queued",
-      "episode_id": null,
-      "script_file": null,
+      "status": "done",
+      "episode_id": "ep_1798625374_7810e5",
+      "script_file": "scripts/2026-12-30_fun_class_ep07_09_sky_birthday_elevator.story.ini",
       "added_at": "2026-12-30",
-      "done_at": null
+      "done_at": "2026-12-30"
     },
     {
       "id": "FUN-08",
@@ -1148,11 +1148,11 @@
       "angle": "不是问有没有人跟「你」同一天，而是 23 个人两两握手能凑出 253 对组合——大脑用线性直觉估算二次方爆炸时，每次都会被数学狠狠上一课。",
       "visual_vibe": "暖灯复古桌游与咖啡馆木桌，复古格纹背心 + 白衬衫 + 黑丝与玛丽珍",
       "priority": 2,
-      "status": "queued",
-      "episode_id": null,
-      "script_file": null,
+      "status": "done",
+      "episode_id": "ep_1798625374_2d3315",
+      "script_file": "scripts/2026-12-30_fun_class_ep07_09_sky_birthday_elevator.story.ini",
       "added_at": "2026-12-30",
-      "done_at": null
+      "done_at": "2026-12-30"
     },
     {
       "id": "FUN-09",
@@ -1165,11 +1165,11 @@
       "angle": "排队工程师的最高秘密：同样是等 8 分钟，让你走 6 分钟路再等 2 分钟，投诉率直接归零！镜子和弯绕走廊都是替焦虑感做心理分流的神级设计。",
       "visual_vibe": "现代极简玻璃中庭与暖光镜面走廊，炭灰西装短裙套装 + 黑丝与小皮鞋",
       "priority": 2,
-      "status": "queued",
-      "episode_id": null,
-      "script_file": null,
+      "status": "done",
+      "episode_id": "ep_1798625374_57c530",
+      "script_file": "scripts/2026-12-30_fun_class_ep07_09_sky_birthday_elevator.story.ini",
       "added_at": "2026-12-30",
-      "done_at": null
+      "done_at": "2026-12-30"
     },
     {
       "id": "FUN-10",
@@ -1182,11 +1182,11 @@
       "angle": "口腔温度一丁点都没变！薄荷醇和辣椒素本质上是植物造出来的分子黑客，直接撬开你神经末梢的「冷热警报器」欺骗大脑。",
       "visual_vibe": "夏日绿意玻璃花房冷饮桌，薄荷绿针织短袖 + 藏青百褶裙 + 白色及膝袜与乐福鞋",
       "priority": 2,
-      "status": "queued",
-      "episode_id": null,
-      "script_file": null,
+      "status": "done",
+      "episode_id": "ep_1798625375_7f14a7",
+      "script_file": "scripts/2026-12-30_fun_class_ep10_12_mint_fold_qwerty.story.ini",
       "added_at": "2026-12-30",
-      "done_at": null
+      "done_at": "2026-12-30"
     },
     {
       "id": "FUN-11",
@@ -1199,11 +1199,11 @@
       "angle": "人类大脑是在草原上线性进化出来的，一遇到 2 的 42 次方就彻底失灵——顺便聊聊为什么一张真实纸张最多只能对折七八次（以及流言终结者怎么折到 11 次）。",
       "visual_vibe": "阳光手工书房木桌与折纸，奶油卫衣式针织 + 格纹裙 + 咖啡过膝袜与牛津鞋",
       "priority": 2,
-      "status": "queued",
-      "episode_id": null,
-      "script_file": null,
+      "status": "done",
+      "episode_id": "ep_1798625375_619f3b",
+      "script_file": "scripts/2026-12-30_fun_class_ep10_12_mint_fold_qwerty.story.ini",
       "added_at": "2026-12-30",
-      "done_at": null
+      "done_at": "2026-12-30"
     },
     {
       "id": "FUN-12",
@@ -1216,11 +1216,11 @@
       "angle": "你每天盯着看的两件日常神器，藏着 19 世纪打字机防卡键和北半球日晷影子的历史彩蛋——要是钟表发明在南半球，今天全世界的指针都会反着转！",
       "visual_vibe": "古董钟表与打字机书屋，复古驼色学院风马甲 + 百褶裙 + 透黑长袜与复古皮靴",
       "priority": 2,
-      "status": "queued",
-      "episode_id": null,
-      "script_file": null,
+      "status": "done",
+      "episode_id": "ep_1798625375_fe60f9",
+      "script_file": "scripts/2026-12-30_fun_class_ep10_12_mint_fold_qwerty.story.ini",
       "added_at": "2026-12-30",
-      "done_at": null
+      "done_at": "2026-12-30"
     }
   ]
 }
